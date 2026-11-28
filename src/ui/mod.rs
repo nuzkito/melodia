@@ -19,6 +19,7 @@ mod icons;
 mod idle_report;
 mod liked;
 mod login;
+mod middle_column;
 mod navigation;
 mod player_controls;
 mod playlist_adds;

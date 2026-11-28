@@ -16,9 +16,9 @@ This file describes how the interface and the backend communicate, and how the r
 - Once at start, 2 s after `spawn`, a task checks for a new version (`backend/updates.rs`). It
   sends `Event::UpdateAvailable` if the manifest has a newer version. Neither `live::run` nor
   `demo::run` starts this check. Their tests never run it.
-- Each frame, `MusicApp::show` (`ui/app.rs`) processes the events and draws the views. The views
-  put their commands in `actions`. `dispatch` applies the results that the interface can apply at
-  once, and then it sends each command.
+- Each frame, `MusicApp::show` (`ui/app/mod.rs`) processes the events and draws the views. The views
+  put their commands in `actions`. `MusicApp::send` (`ui/app/commands.rs`) applies the results that
+  the interface can apply at once, and then it sends each command.
 - On exit, `MusicApp::shut_down` closes the command channel. It waits up to 3 s (`SHUTDOWN_WAIT`)
   for the backend thread to end. Thus the backend writes its data before the process ends.
 

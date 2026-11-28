@@ -167,7 +167,7 @@ Both styles have a `TEXT_FAINT` placeholder and an accessible label.
 - **Drag and drop** (`dnd.rs`): the track floats under the pointer. A gap opens where it would go.
   The list scrolls near the edges. The row slides into place after the drop.
 
-### Playlist folders (`playlists.rs`, `icons::folder_tile`)
+### Playlist folders (`playlists/`, `icons::folder_tile`)
 
 - **Row**: the same as a playlist row. It shows “Folder · N playlists” or “Folder · Empty”. A
   `TEXT_DIM` chevron slides in on hover.

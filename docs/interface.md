@@ -10,8 +10,8 @@ Read this file before you change `ui/`. Back to [AGENTS.md](../AGENTS.md).
 
 The layout is in `MusicApp::main_screen`.
 
-- Left: the playlists and folders (`playlists.rs`), one level at a time, with a breadcrumb.
-- Center: the search box, and below it one of these:
+- Left: the playlists and folders (`playlists/`), one level at a time, with a breadcrumb.
+- Center (`middle_column.rs`): the search box, and below it one of these:
   - the search results (`search.rs`)
   - the tracks of the open playlist (`playlist_tracks.rs`)
   - an album (`album.rs`), opened by a click on its name under a track (`album::link`)
@@ -19,9 +19,9 @@ The layout is in `MusicApp::main_screen`.
     state in a `detail::DetailPanel`.
   - the shortcut guide (`guide.rs`), when nothing else shows
   «Back» and «Forward» are left of the search box (`navigation.rs`).
-- Right: the queue (`queue.rs`) with the card of the playing track (`player_controls.rs`). While the
-  music plays on another device (`MusicApp::elsewhere`), the column shows where the music plays and a
-  «Play here» button (`QueueView::elsewhere`).
+- Right: the queue (`queue/`) with the card of the playing track (`player_controls.rs`). While the
+  music plays on another device (`PlayerState::elsewhere`), the column shows where the music plays
+  and a «Play here» button (`queue/messages.rs`).
 - Top right: the device picker (`devices.rs`) and the ☰ menu (`account_menu.rs`). The «Changelog»
   row opens `changelog.rs`, which shows the entries of `CHANGELOG.md`, newest first. The build embeds
   that file.
@@ -30,6 +30,14 @@ The layout is in `MusicApp::main_screen`.
 
 - Each view is an `XxxView` with its own state (`Default`). It gets borrowed data in an
   `XxxData<'a>`, gets events through `on_*` methods, and puts its commands in `actions`.
+- A large view is a folder (`playlists/`, `queue/`). `mod.rs` has the `XxxView`, which puts the
+  parts together. Each part is in its own file. A part with state keeps it in its own struct.
+  `list.rs` extends the `XxxView`, and can use all its state.
+- Data that more than one view uses is in a struct of `MusicApp`: `PlayerState`, `QueueState`,
+  `PlaylistsState`. That struct applies the edits of the user at once, and ignores older data from
+  the backend. `MiddleColumn` has the views that alternate in the middle column.
+- `MusicApp` (`app/`) only puts these together. `events.rs` gives each event to a state or a view.
+  `commands.rs` sends the commands, and `shortcuts.rs` has the keyboard.
 
 ## Reusable parts
 

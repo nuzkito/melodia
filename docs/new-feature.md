@@ -16,8 +16,9 @@ This file gives the steps to add a feature, from the Web API to the interface. B
    separate task. That task sends its result back to the task that owns the state. Add tests in
    `tests/backend_live/`. If the feature applies, add tests in `tests/backend_demo.rs` too.
 6. In the interface, put the state in its view and the commands in `actions`. If the result is
-   clear, add the optimistic update in `MusicApp::dispatch`. Add accessible labels. Use `anim` for
-   the animations. Add tests in the matching module of `tests/ui/`.
+   clear, add the optimistic update in the struct with that state, and call it from
+   `MusicApp::send`. Add accessible labels. Use `anim` for the animations. Add tests in the matching
+   module of `tests/ui/`.
 7. If a value must stay between sessions, add a field in `Settings` (`config.rs`). Use
    `#[serde(default, skip_serializing_if = …)]`, so that existing `settings.json` files still
    load. Write the field with `update_settings`. That function is atomic and locked.

@@ -14,6 +14,9 @@ src/
 │   ├── live/         real backend (Spotify): mod.rs has the state; one file for each domain
 │   └── demo/         demo backend (fake data): mod.rs has the state; one file for each domain
 ├── ui/               egui interface
+│   ├── app/          MusicApp: the state, the events, the commands and the shortcuts
+│   ├── playlists/    sidebar: mod.rs has the view; one file for each part
+│   └── queue/        queue column: mod.rs has the view; one file for each part
 └── webplayer/        «Play in this app»: protocol, SDK page, WebView2 (Windows only)
 tests/                integration and UI tests
 docker/               Dockerfile, build and smoke-test scripts, landing page nginx config

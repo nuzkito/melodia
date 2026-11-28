@@ -8,7 +8,8 @@ use std::f32::consts::TAU;
 use egui::epaint::{Mesh, Vertex};
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{
-    Align, Color32, Id, OpenUrl, Rect, Shape, TextFormat, TextureHandle, Ui, Vec2, pos2, vec2,
+    Align, Color32, ColorImage, Context, Id, OpenUrl, Rect, Shape, TextFormat, TextureHandle,
+    TextureOptions, Ui, Vec2, pos2, vec2,
 };
 
 use super::anim::{self, ease_out_cubic};
@@ -30,7 +31,7 @@ const LOGO_MESH_STEPS: usize = 24;
 /// smallest width that its guidelines allow, so that it stays near the size of the text.
 const SPOTIFY_LOGO_WIDTH: f32 = spotify_logo::MIN_WIDTH;
 /// The pixels for its render: three for each point, sharp on all screens.
-pub const SPOTIFY_LOGO_PX: u32 = 3 * SPOTIFY_LOGO_WIDTH as u32;
+const SPOTIFY_LOGO_PX: u32 = 3 * SPOTIFY_LOGO_WIDTH as u32;
 
 #[derive(Default)]
 pub struct LoginView {
@@ -43,11 +44,13 @@ pub struct LoginView {
     /// the screen. Each time the screen appears, it starts again from the colors of the app icon.
     turn_start: f64,
     last_shown: Option<f64>,
+    /// The textures of the logo, after [`Self::load_logo`].
+    logo: Option<LogoTextures>,
 }
 
 impl LoginView {
     /// Responds to a new auth status from the backend.
-    pub fn on_status(&mut self, status: &AuthStatus, ctx: &egui::Context) {
+    pub fn on_status(&mut self, status: &AuthStatus, ctx: &Context) {
         self.connecting = false;
         match status {
             AuthStatus::WaitingForBrowser { auth_url, .. } => {
@@ -72,16 +75,39 @@ impl LoginView {
         }
     }
 
+    /// Loads the logo, if it is not loaded. The render is slow in debug builds, and most UI tests
+    /// never show the login screen.
+    pub fn load_logo(&mut self, ctx: &Context) {
+        if self.logo.is_some() {
+            return;
+        }
+        let texture = |name: &str, rgba: Vec<u8>, size: u32| {
+            let image = ColorImage::from_rgba_unmultiplied([size as usize, size as usize], &rgba);
+            ctx.load_texture(name, image, TextureOptions::LINEAR)
+        };
+        let layers = icon::render_layers(192);
+        self.logo = Some(LogoTextures {
+            circle: texture("logo-circle", layers.circle, 192),
+            note: texture("logo-note", layers.note, 192),
+            border: texture("logo-border", layers.border, 192),
+            spotify: ctx.load_texture(
+                "spotify-logo",
+                spotify_logo::render(SPOTIFY_LOGO_PX),
+                TextureOptions::LINEAR,
+            ),
+        });
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui,
         rect: Rect,
         status: &AuthStatus,
-        logo: Option<&LogoTextures>,
         demo: bool,
         actions: &mut Vec<Command>,
     ) {
         let ctx = ui.ctx().clone();
+        self.load_logo(&ctx);
         let time = ctx.input(|i| i.time);
         let width = COLUMN_WIDTH.min(rect.width() - 48.0);
         let content_height = if self.editing_client_id { 560.0 } else { 420.0 };
@@ -113,7 +139,7 @@ impl LoginView {
         } else {
             0.0
         };
-        if let Some(logo) = logo {
+        if let Some(logo) = &self.logo {
             paint_logo(ui, logo_rect, logo, angle, t);
         }
         anim::request_frame_after(&ctx, std::time::Duration::from_millis(33));
@@ -247,7 +273,7 @@ impl LoginView {
                 ),
                 logo_size,
             );
-            if let Some(logo) = logo {
+            if let Some(logo) = &self.logo {
                 egui::Image::from_texture(egui::load::SizedTexture::from_handle(&logo.spotify))
                     .tint(Color32::WHITE.gamma_multiply(alpha))
                     .paint_at(&ui, spotify_rect);
@@ -528,12 +554,12 @@ fn wrapped_text(ui: &mut Ui, text: &str, font: egui::FontId, color: Color32, wid
 }
 
 /// The layers of the app icon, so that the login screen can color the note and the border itself.
-pub struct LogoTextures {
-    pub circle: TextureHandle,
-    pub note: TextureHandle,
-    pub border: TextureHandle,
+struct LogoTextures {
+    circle: TextureHandle,
+    note: TextureHandle,
+    border: TextureHandle,
     /// Spotify's full logo, white (see `spotify_logo`).
-    pub spotify: TextureHandle,
+    spotify: TextureHandle,
 }
 
 /// The app icon with its gradient turned `angle` radians: the circle as it is, and the white masks

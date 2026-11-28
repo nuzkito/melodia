@@ -54,9 +54,9 @@ end of a track, and `player.rs` for the requests with the full list):
 
 ## Optimistic changes and old states
 
-- The interface applies each `QueueEdit` and `PlaylistEdit` at once, in `dispatch`, with the same
-  pure function as the backend (`apply`, in `model.rs`). It counts the edits that it sends
-  (`queue_edits_sent`, `playlist_edits_sent`).
+- The interface applies each `QueueEdit` and `PlaylistEdit` at once, when `MusicApp::send` sends it.
+  It uses the same pure function as the backend (`apply`, in `model.rs`). It counts the edits that
+  it sends (`QueueState::edits_sent`, `PlaylistsState::playlist_edits_sent`).
 - The backend counts the edits that it receives, including edits it cannot apply. It returns the
   count in `QueueSnapshot::edits` and in `Event::PlaylistTracks { edits, .. }`. The interface ignores
   data with fewer edits. Thus a dropped track never jumps back for a moment.

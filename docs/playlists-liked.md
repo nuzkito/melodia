@@ -9,8 +9,9 @@ Read this file before you change the playlist features (`playlist_sync.rs`, `pla
 - The state flows like this. `MusicApp` shares `LikedSongs` through the memory of egui (`publish`).
   The rows read it with `liked::state`. At the end of the frame, `collect` makes the commands
   `Command::CheckLiked` (at most one every 0.2 s) and `Command::SetLiked`.
-- `dispatch` applies `SetLiked` at once. Answers to earlier checks (`Event::LikedStates`) do not
-  replace the user's changes. `Event::LikedChanged` always applies, so it undoes a refused change.
+- `MusicApp::send` applies `SetLiked` at once. Answers to earlier checks (`Event::LikedStates`) do
+  not replace the user's changes. `Event::LikedChanged` always applies, so it undoes a refused
+  change.
 - In `live/liked.rs`, the changes are chained (`liked_chain`), so they reach Spotify in order.
   While a newer change of the same track waits (`LikedChanges`), a failed change does not change
   the heart. When Spotify answers the newest change, the heart shows the state in Spotify.
@@ -57,16 +58,16 @@ Read this file before you change the playlist features (`playlist_sync.rs`, `pla
   playlist goes after the playlist before it, in the same folder (as `arrange_playlists` does).
   `Event::Playlists` always has the depth-first order of the tree. The backend sends `Event::Library`
   just before it. The UI ignores a library that is older than its last edit.
-- Each change is a `LibraryEdit`. `MusicApp::send` applies it at once. The backend applies it with
+- Each change is a `LibraryEdit`. `PlaylistsState` applies it at once. The backend applies it with
   the same `Library::apply`. The UI creates the folder IDs (`folder-N`, `Library::next_folder_id`).
 - When Spotify creates a playlist, the backend puts it in the folder that the user chose
   (`place_new`). It sends `Event::PlaylistCreated`, with `None` as the ID if the creation failed. It
   then loads the playlists again. If Spotify does not list the new playlist yet, the backend puts it
   first, once (`Expected::created`).
-- A new item shows a card at the top of the level (`PlaylistsView::naming`). A new playlist keeps
-  its card in `PlaylistsView::creating` until `Event::PlaylistCreated` gives its ID. Then the row
-  replaces the card without a fade-in (`settle_created`).
-- The sidebar (`ui/playlists.rs`) shows one level (`PlaylistsView::folder`). A drop target is the
+- A new item shows a card at the top of the level (`playlists/naming.rs`). A new playlist keeps
+  its card in `playlists/creating.rs` until `Event::PlaylistCreated` gives its ID. Then the row
+  replaces the card without a fade-in (`CreatingPlaylists::settle`).
+- The sidebar (`ui/playlists/`) shows one level (`playlists/level.rs`). A drop target is the
   middle of a folder row, from the last drawn frame (`folder_rects`). The slot stays at `last_drop`,
   so the rows do not move under the pointer. A dragged folder is `DragItem::Folder`, which the queue
   ignores.
