@@ -1,6 +1,6 @@
 //! Covers of the demo catalog, drawn from the name of their album or playlist. The same name
-//! always gives the same image. Each name gets one of several styles and palettes, so that the
-//! covers look different from each other, as real covers do.
+//! always gives the same image. Each name gets one of several styles and palettes. Thus the covers
+//! look different from each other, as real covers do.
 
 use std::f32::consts::{PI, TAU};
 
@@ -9,7 +9,7 @@ use rand::rngs::StdRng;
 use rand::seq::{IndexedRandom, SliceRandom};
 use rand::{RngExt, SeedableRng};
 
-use super::images::hsl_to_rgb;
+use crate::backend::images::hsl_to_rgb;
 
 /// An sRGB color with channels in 0..255, as `f32` for the mixes.
 type Color = [f32; 3];

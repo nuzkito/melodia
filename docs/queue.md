@@ -1,7 +1,8 @@
 # The app's own queue and optimistic edits
 
 This is the most delicate part of the app. Read this file before you change `playback/`, the queue
-in `live.rs`, `QueueEdit` or `PlaylistEdit`. Back to [AGENTS.md](../AGENTS.md).
+in `backend/live/` (`queue.rs`, `playing.rs`, `player.rs`), `QueueEdit` or `PlaylistEdit`. Back to
+[AGENTS.md](../AGENTS.md).
 
 ## The app's own queue
 
@@ -9,7 +10,8 @@ The Web API cannot change the order of Spotify's queue, cannot insert at a posit
 previous tracks. A new list (`PUT /me/player/play`) restarts the track. The full list of limits is
 in [testing-and-dev.md](testing-and-dev.md), «Web API limits».
 
-So the app does this (`playback/queue.rs` and `live.rs`):
+So the app does this (`playback/queue.rs`, and in `backend/live/`: `queue.rs`, `playing.rs` for the
+end of a track, and `player.rs` for the requests with the full list):
 
 - **Spotify's queue, until the user changes something.** `queue_owned = false`. The app reads
   `GET /me/player/queue` and removes the repeated tracks that Spotify adds (`without_padding`). It

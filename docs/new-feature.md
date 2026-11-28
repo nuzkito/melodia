@@ -12,7 +12,7 @@ This file gives the steps to add a feature, from the Web API to the interface. B
    understand. Add the test in `tests/spotify_api.rs`.
 4. Add a `Command` or an `Event` variant in `backend/protocol.rs`. Add a comment that tells what the
    variant means.
-5. Change `live.rs` and `demo.rs`. The demo uses fake data. In `live.rs`, put slow work in a
+5. Change `live/` and `demo/`. The demo uses fake data. In `live/`, put slow work in a
    separate task. That task sends its result back to the task that owns the state. Add tests in
    `tests/backend_live/`. If the feature applies, add tests in `tests/backend_demo.rs` too.
 6. In the interface, put the state in its view and the commands in `actions`. If the result is

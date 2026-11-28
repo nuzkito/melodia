@@ -10,6 +10,11 @@ each subsystem are in [docs/](docs/) (see [More docs](#more-docs)).
   of `compose.yml`. On the host, read files and use the Docker CLI only.
 - **A change is complete only when `test` and `lint` pass.** If you change `#[cfg(windows)]` code
   (`src/webplayer/embedded.rs`, parts of `src/main.rs`), also run clippy for Windows.
+- **Each change must have tests.** A new feature, a fix or a change of behavior needs tests that
+  fail without the change. A fix needs a test that shows the bug. A new file with code needs its
+  own `#[cfg(test)] mod tests`. A refactor keeps the tests or moves them with the code. Put each
+  test at the correct level (see [testing-and-dev.md](docs/testing-and-dev.md#tests)). If a change
+  cannot have a test, tell why in the final message.
 - **If you change the layout or the interactions**, run `smoke`. If the layout changes, update the
   coordinates in `docker/smoke-test.sh`. Examine `dist/screenshots/`. In the final message, link the
   screenshots that show the change (for example `dist/screenshots/03-queue.png`), with a short note
@@ -47,7 +52,7 @@ The other services (Windows build, Wine, landing page, browsers) and the Docker 
   only through messages: the interface sends `Command`s and receives `Event`s
   (`backend/protocol.rs`). The interface never does I/O and never blocks. The only exception is the
   idle report of the smoke test ([testing-and-dev.md](docs/testing-and-dev.md#the-smoke-test)).
-- **Two backends, one protocol**: `live.rs` (Spotify) and `demo.rs` (fake data, for `--demo`, the
+- **Two backends, one protocol**: `live/` (Spotify) and `demo/` (fake data, for `--demo`, the
   smoke test and the screenshots). The `match`es on `Command` are exhaustive. Each new feature must
   also work in the demo.
 - **The app never polls.** Apart from Spotify, it asks only the update server, once at start.
@@ -107,7 +112,7 @@ Read the file for the code that you change.
 | --- | --- |
 | [new-feature.md](docs/new-feature.md) | add a feature: the steps from the Web API to the interface |
 | [backend.md](docs/backend.md) | change `backend/`, `spotify/` or `auth/`: messages, requests, other devices, errors, 429, cache, scopes |
-| [queue.md](docs/queue.md) | change `playback/`, the queue in `live.rs`, `QueueEdit` or `PlaylistEdit` |
+| [queue.md](docs/queue.md) | change `playback/`, the queue in `live/` (`queue.rs`, `playing.rs`, `player.rs`), `QueueEdit` or `PlaylistEdit` |
 | [playlists-liked.md](docs/playlists-liked.md) | change the playlist features or the hearts (`ui/liked.rs`) |
 | [webplayer.md](docs/webplayer.md) | change `webplayer/`, playback control, volume or the reports of the player page |
 | [interface.md](docs/interface.md) | change `ui/`: layout, keyboard, accessibility |

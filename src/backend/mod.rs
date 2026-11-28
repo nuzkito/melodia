@@ -2,7 +2,6 @@
 //! The UI sends [`Command`]s and receives [`Event`]s, so the interface never blocks.
 
 pub mod demo;
-mod demo_covers;
 mod images;
 mod live;
 mod playlist_library;

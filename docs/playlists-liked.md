@@ -11,7 +11,9 @@ Read this file before you change the playlist features (`playlist_sync.rs`, `pla
   `Command::CheckLiked` (at most one every 0.2 s) and `Command::SetLiked`.
 - `dispatch` applies `SetLiked` at once. Answers to earlier checks (`Event::LikedStates`) do not
   replace the user's changes. `Event::LikedChanged` always applies, so it undoes a refused change.
-- In `live.rs`, the changes are chained (`liked_chain`), so they reach Spotify in order.
+- In `live/liked.rs`, the changes are chained (`liked_chain`), so they reach Spotify in order.
+  While a newer change of the same track waits (`LikedChanges`), a failed change does not change
+  the heart. When Spotify answers the newest change, the heart shows the state in Spotify.
 - Without the library scopes (`has_library_scopes`), the backend sends `Event::LikedNeedsReauth`.
   A click then logs in again and saves the track after the login (`liked_after_login`).
 - The endpoints are `GET /me/library/contains`, `PUT /me/library` and `DELETE /me/library`. They take

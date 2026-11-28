@@ -1,14 +1,14 @@
 # Backend architecture
 
 This file describes how the interface and the backend communicate, and how the real backend
-(`backend/live.rs`) works. Read it before you change `backend/`, `spotify/` or `auth/`. Back to
+(`backend/live/`) works. Read it before you change `backend/`, `spotify/` or `auth/`. Back to
 [AGENTS.md](../AGENTS.md).
 
 ## Messages
 
 - `backend::spawn` starts a thread with a Tokio runtime. The interface sends `Command` values and
   receives `Event` values (`backend/protocol.rs`). The interface never does I/O and never blocks.
-- The protocol has two backends: `live.rs` (Spotify) and `demo.rs` (fake data). The `match`
+- The protocol has two backends: `live/` (Spotify) and `demo/` (fake data). The `match`
   statements on `Command` must cover all variants. Thus a new command does not compile until both
   backends handle it. Each new feature must also work in the demo.
 - A demo task that sends an event after its command ends must hold `EventSink::work_guard()`. The
@@ -28,7 +28,17 @@ This file describes how the interface and the backend communicate, and how the r
   `Command::LoadImage`. The backend answers with `Event::ImageLoaded` or `Event::ImageFailed`.
 - All images use `THUMB_PX` (96). Each image has an accent color. The app loads no large cover.
 
-## Real backend (`backend/live.rs`)
+## Real backend (`backend/live/`)
+
+### Files
+
+- `mod.rs` has the main loop, the state (`LiveBackend`), the `match` on `Command` and `report`.
+- Each other file adds the methods of one domain to `LiveBackend`: `session`, `playing` (what
+  plays), `queue`, `player` (player commands), `devices`, `volume`, `web_player`, `resume`,
+  `playlists`, `playlist_requests`, `liked`, `browse` (search, albums, artists, images) and
+  `saves` (the tasks that write files).
+- All the files share the state. Thus a method that a different file calls must be `pub(super)`.
+  The other methods are private.
 
 ### State task
 

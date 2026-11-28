@@ -11,8 +11,8 @@ src/
 ├── auth/             OAuth with PKCE and the session
 ├── playback/         pure logic: history, own queue, predictions
 ├── backend/          all I/O, on a Tokio thread (protocol.rs: Command and Event)
-│   ├── live.rs       real backend (Spotify)
-│   └── demo.rs       demo backend (fake data)
+│   ├── live/         real backend (Spotify): mod.rs has the state; one file for each domain
+│   └── demo/         demo backend (fake data): mod.rs has the state; one file for each domain
 ├── ui/               egui interface
 └── webplayer/        «Play in this app»: protocol, SDK page, WebView2 (Windows only)
 tests/                integration and UI tests
