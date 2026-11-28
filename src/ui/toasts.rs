@@ -155,3 +155,32 @@ impl Toasts {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_repeated_notice_starts_again_and_does_not_add_a_toast() {
+        let mut toasts = Toasts::default();
+        toasts.push(ToastKind::Info, "Added to the queue".into(), 1.0);
+        toasts.push(ToastKind::Error, "No connection".into(), 2.0);
+        toasts.push(ToastKind::Info, "Added to the queue".into(), 3.0);
+        assert_eq!(
+            toasts.messages().collect::<Vec<_>>(),
+            ["No connection", "Added to the queue"]
+        );
+        assert_eq!(toasts.items[1].created_at, 3.0);
+    }
+
+    #[test]
+    fn only_the_newest_notices_show() {
+        let mut toasts = Toasts::default();
+        for i in 0..=MAX_VISIBLE {
+            toasts.push(ToastKind::Success, format!("Notice {i}"), 0.0);
+        }
+        let messages: Vec<_> = toasts.messages().collect();
+        assert_eq!(messages.len(), MAX_VISIBLE);
+        assert_eq!(messages[0], "Notice 1");
+    }
+}

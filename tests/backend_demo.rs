@@ -6,9 +6,11 @@ use melodia::backend::{
     self, AuthStatus, BackendHandle, Command, Event, QueueAt, Timings, WebPlayerStatus, demo,
 };
 use melodia::model::{
-    LibraryEdit, LibraryKey, PlaylistEdit, PlaylistsStatus, QueueEdit, QueuePosition, ReleaseKind,
+    LibraryEdit, LibraryKey, PlaylistEdit, PlaylistsStatus, QueueEdit, QueuePosition,
+    QueueSnapshot, ReleaseKind, SearchPage,
 };
 use melodia::webplayer::DEVICE_NAME;
+use tokio::task::JoinHandle;
 
 /// The simulated delays of the demo, made shorter so that the tests do not wait for them.
 fn timings() -> Timings {
@@ -31,60 +33,91 @@ async fn wait_for(handle: &BackendHandle, mut predicate: impl FnMut(&Event) -> b
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn demo_supports_the_whole_flow() {
+/// As `wait_for_event!` of the live backend tests, with [`wait_for`].
+macro_rules! wait_for_event {
+    ($handle:expr, $pattern:pat $(if $guard:expr)? => $value:expr) => {
+        match wait_for($handle, |event| match event {
+            $pattern $(if $guard)? => {
+                let _ = &$value;
+                true
+            }
+            _ => false,
+        })
+        .await
+        {
+            $pattern $(if $guard)? => $value,
+            _ => unreachable!("the event matched the pattern"),
+        }
+    };
+}
+
+/// A demo backend after the login, with the queue that it shows first. At the end, the test gives
+/// the handle and the task to [`stop`].
+async fn logged_in() -> (BackendHandle, JoinHandle<()>, QueueSnapshot) {
     let (handle, sink, commands) = backend::channel(|| {});
     let task = tokio::spawn(demo::run(commands, sink, timings()));
-
-    wait_for(&handle, |e| {
-        matches!(e, Event::Auth(AuthStatus::LoggedOut { .. }))
-    })
-    .await;
     handle.send(Command::Login { client_id: None });
-    wait_for(&handle, |e| {
-        matches!(e, Event::Auth(AuthStatus::LoggedIn { demo: true }))
-    })
-    .await;
-    let Event::Queue(queue) = wait_for(&handle, |e| matches!(e, Event::Queue(_))).await else {
-        unreachable!()
-    };
-    let first = queue.current.clone().unwrap();
+    let queue = wait_for_event!(&handle, Event::Queue(queue) => queue);
+    (handle, task, queue)
+}
+
+/// Closes the command channel and waits for the demo to end.
+async fn stop(handle: BackendHandle, task: JoinHandle<()>) {
+    drop(handle);
+    task.await.unwrap();
+}
+
+/// The first page of results for `query`.
+async fn search(handle: &BackendHandle, query: &str) -> SearchPage {
+    handle.send(Command::Search {
+        query: query.into(),
+        offset: 0,
+    });
+    wait_for_event!(handle, Event::SearchResults(page) => page)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_demo_logs_in_without_a_browser_and_out_again() {
+    let (handle, sink, commands) = backend::channel(|| {});
+    let task = tokio::spawn(demo::run(commands, sink, timings()));
+    wait_for_event!(&handle, Event::Auth(AuthStatus::LoggedOut { .. }) => ());
+    handle.send(Command::Login { client_id: None });
+    wait_for_event!(&handle, Event::Auth(AuthStatus::LoggedIn { demo: true }) => ());
+    let queue = wait_for_event!(&handle, Event::Queue(queue) => queue);
     assert!(
-        queue.previous.is_empty() && !queue.next.is_empty(),
+        queue.previous.is_empty() && queue.current.is_some() && !queue.next.is_empty(),
         "recently played tracks are not shown"
     );
 
+    handle.send(Command::Logout);
+    wait_for_event!(&handle, Event::Auth(AuthStatus::LoggedOut { .. }) => ());
+    stop(handle, task).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn next_and_previous_go_through_the_demo_queue() {
+    let (handle, task, queue) = logged_in().await;
+    let first = queue.current.clone().unwrap();
+
     // Next: the current track becomes the last of the history.
     handle.send(Command::Next);
-    let Event::Queue(queue) = wait_for(
+    let queue = wait_for_event!(
         &handle,
-        |e| matches!(e, Event::Queue(q) if q.current.as_ref() != Some(&first)),
-    )
-    .await
-    else {
-        unreachable!()
-    };
+        Event::Queue(q) if q.current.as_ref() != Some(&first) => q
+    );
     assert_eq!(queue.previous.last(), Some(&first));
 
     // Previous goes back to it.
     handle.send(Command::Seek { position_ms: 0 });
     handle.send(Command::Previous);
-    wait_for(
-        &handle,
-        |e| matches!(e, Event::Queue(q) if q.current.as_ref() == Some(&first)),
-    )
-    .await;
+    wait_for_event!(&handle, Event::Queue(q) if q.current.as_ref() == Some(&first) => ());
+    stop(handle, task).await;
+}
 
-    // Search without case sensitivity, with pages.
-    handle.send(Command::Search {
-        query: "ORBIT".into(),
-        offset: 0,
-    });
-    let Event::SearchResults(page) =
-        wait_for(&handle, |e| matches!(e, Event::SearchResults(_))).await
-    else {
-        unreachable!()
-    };
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_demo_search_ignores_case_and_also_finds_albums_and_artists() {
+    let (handle, task, _) = logged_in().await;
+    let page = search(&handle, "ORBIT").await;
     assert_eq!(page.tracks.len(), 4);
     assert!(page.tracks.iter().all(|t| t.album == "Low Orbit"));
     assert!(!page.has_more());
@@ -97,40 +130,28 @@ async fn demo_supports_the_whole_flow() {
         format!("Album · {}", page.tracks[0].artists[0])
     );
     assert!(page.artists.is_empty());
-    handle.send(Command::Search {
-        query: page.tracks[0].artists[0].clone(),
-        offset: 0,
-    });
-    let Event::SearchResults(by_artist) =
-        wait_for(&handle, |e| matches!(e, Event::SearchResults(_))).await
-    else {
-        unreachable!()
-    };
+    let by_artist = search(&handle, &page.tracks[0].artists[0]).await;
     assert_eq!(by_artist.artists.len(), 1);
     assert_eq!(by_artist.artists[0].name, page.tracks[0].artists[0]);
+    stop(handle, task).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_demo_queue_takes_adds_moves_inserts_and_removals() {
+    let (handle, task, _) = logged_in().await;
+    let page = search(&handle, "ORBIT").await;
 
     // Two tracks played here first: the history starts empty, so they make the history.
     handle.send(Command::Next);
     handle.send(Command::Next);
-    wait_for(
-        &handle,
-        |e| matches!(e, Event::Queue(q) if q.previous.len() == 2),
-    )
-    .await;
+    wait_for_event!(&handle, Event::Queue(q) if q.previous.len() == 2 => ());
 
     // ＋ adds at the end of the queue. A drag puts a track at any position.
     let queued = page.tracks[2].clone();
     handle.send(Command::AddToQueue {
         track: queued.clone(),
     });
-    let Event::Queue(queue) = wait_for(
-        &handle,
-        |e| matches!(e, Event::Queue(q) if q.next.last() == Some(&queued)),
-    )
-    .await
-    else {
-        unreachable!()
-    };
+    let queue = wait_for_event!(&handle, Event::Queue(q) if q.next.last() == Some(&queued) => q);
     // Positions count the full queue: the previous tracks, then the current track.
     let first_next = queue.previous.len() + 1;
     handle.send(Command::EditQueue(QueueEdit::Move {
@@ -148,14 +169,10 @@ async fn demo_supports_the_whole_flow() {
         index: 1,
         track: inserted.clone(),
     }));
-    let Event::Queue(queue) = wait_for(
+    let queue = wait_for_event!(
         &handle,
-        |e| matches!(e, Event::Queue(q) if q.edits == 2 && q.next.get(1) == Some(&inserted)),
-    )
-    .await
-    else {
-        unreachable!()
-    };
+        Event::Queue(q) if q.edits == 2 && q.next.get(1) == Some(&inserted) => q
+    );
 
     // ✕ on a previous track removes it from the history.
     let removed = queue.previous[0].clone();
@@ -164,11 +181,7 @@ async fn demo_supports_the_whole_flow() {
         index: 0,
         uri: removed.uri.clone(),
     }));
-    let Event::Queue(queue) =
-        wait_for(&handle, |e| matches!(e, Event::Queue(q) if q.edits == 3)).await
-    else {
-        unreachable!()
-    };
+    let queue = wait_for_event!(&handle, Event::Queue(q) if q.edits == 3 => q);
     assert_eq!(queue.previous.len(), previous_count - 1);
 
     // When a queued track plays, the queue jumps to it. The tracks before it become history.
@@ -176,71 +189,76 @@ async fn demo_supports_the_whole_flow() {
         position: QueuePosition::Next(1),
         uri: inserted.uri.clone(),
     });
-    let Event::Queue(queue) = wait_for(
+    let queue = wait_for_event!(
         &handle,
-        |e| matches!(e, Event::Queue(q) if q.current.as_ref() == Some(&inserted)),
-    )
-    .await
-    else {
-        unreachable!()
-    };
+        Event::Queue(q) if q.current.as_ref() == Some(&inserted) => q
+    );
     assert_eq!(queue.previous.last(), Some(&queued));
+    stop(handle, task).await;
+}
 
-    // Volume.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_demo_player_pauses_resumes_plays_a_song_and_sets_the_volume() {
+    let (handle, task, _) = logged_in().await;
     handle.send(Command::SetVolume { percent: 35 });
-    wait_for(&handle, |e| {
-        matches!(e, Event::Playback(p) if p.device.as_ref().and_then(|d| d.volume_percent) == Some(35))
-    })
-    .await;
+    wait_for_event!(
+        &handle,
+        Event::Playback(p) if p.device.as_ref().and_then(|d| d.volume_percent) == Some(35) => ()
+    );
 
-    // The demo makes the covers locally.
-    let url = queued.cover_large.clone().unwrap();
+    handle.send(Command::Pause);
+    wait_for_event!(&handle, Event::Playback(p) if !p.is_playing => ());
+    handle.send(Command::Resume);
+    wait_for_event!(&handle, Event::Playback(p) if p.is_playing => ());
+    let song = search(&handle, "ORBIT").await.tracks[1].clone();
+    handle.send(Command::PlayTrack {
+        track: song.clone(),
+    });
+    wait_for_event!(&handle, Event::Queue(q) if q.current.as_ref() == Some(&song) => ());
+    stop(handle, task).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_demo_makes_the_covers_locally() {
+    let (handle, task, queue) = logged_in().await;
+    let url = queue.current.unwrap().cover_large.unwrap();
     handle.send(Command::LoadImage {
         url: url.clone(),
         max_px: 640,
     });
-    let Event::ImageLoaded { image, .. } = wait_for(
+    let image = wait_for_event!(
         &handle,
-        |e| matches!(e, Event::ImageLoaded { url: u, .. } if *u == url),
-    )
-    .await
-    else {
-        unreachable!()
-    };
+        Event::ImageLoaded { url: u, image, .. } if *u == url => image
+    );
     assert_eq!((image.width, image.height), (640, 640));
     assert!(image.accent.is_some());
+    stop(handle, task).await;
+}
 
-    // «Play in this app» is simulated (the demo has no audio).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_demo_simulates_play_in_this_app() {
+    // The demo has no audio.
+    let (handle, task, _) = logged_in().await;
     handle.send(Command::StartWebPlayer);
-    wait_for(&handle, |e| {
-        matches!(e, Event::WebPlayer(WebPlayerStatus::Ready { .. }))
-    })
-    .await;
-    wait_for(&handle, |e| {
-        matches!(e, Event::Playback(p) if p.device.as_ref().is_some_and(|d| d.name == DEVICE_NAME))
-    })
-    .await;
-
-    // Clear empties the full queue and stops the music.
-    handle.send(Command::ClearQueue);
-    wait_for(
+    wait_for_event!(&handle, Event::WebPlayer(WebPlayerStatus::Ready { .. }) => ());
+    wait_for_event!(
         &handle,
-        |e| matches!(e, Event::Playback(p) if p.track.is_none() && !p.is_playing),
-    )
-    .await;
-    wait_for(&handle, |e| {
-        matches!(e, Event::Queue(q) if q.edits == 4
-            && q.previous.is_empty() && q.current.is_none() && q.next.is_empty())
-    })
-    .await;
+        Event::Playback(p) if p.device.as_ref().is_some_and(|d| d.name == DEVICE_NAME) => ()
+    );
+    stop(handle, task).await;
+}
 
-    handle.send(Command::Logout);
-    wait_for(&handle, |e| {
-        matches!(e, Event::Auth(AuthStatus::LoggedOut { .. }))
-    })
-    .await;
-    drop(handle);
-    task.await.unwrap();
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn clearing_the_demo_queue_empties_it_and_stops_the_music() {
+    let (handle, task, _) = logged_in().await;
+    handle.send(Command::ClearQueue);
+    wait_for_event!(&handle, Event::Playback(p) if p.track.is_none() && !p.is_playing => ());
+    wait_for_event!(
+        &handle,
+        Event::Queue(q) if q.edits == 1
+            && q.previous.is_empty() && q.current.is_none() && q.next.is_empty() => ()
+    );
+    stop(handle, task).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -249,16 +267,11 @@ async fn demo_playlists_can_be_queued_and_filled() {
     let task = tokio::spawn(demo::run(commands, sink, timings()));
     handle.send(Command::Login { client_id: None });
     // The queue comes first, then the playlists.
-    let Event::Queue(before) = wait_for(&handle, |e| matches!(e, Event::Queue(_))).await else {
-        unreachable!()
-    };
-    let Event::Playlists(PlaylistsStatus::Loaded(playlists)) = wait_for(&handle, |e| {
-        matches!(e, Event::Playlists(PlaylistsStatus::Loaded(_)))
-    })
-    .await
-    else {
-        unreachable!()
-    };
+    let before = wait_for_event!(&handle, Event::Queue(before) => before);
+    let playlists = wait_for_event!(
+        &handle,
+        Event::Playlists(PlaylistsStatus::Loaded(playlists)) => playlists
+    );
     let calm = playlists.iter().find(|p| p.name == "Calm").unwrap().clone();
     assert!(calm.editable && calm.total == 5);
     let theirs = playlists.iter().find(|p| !p.editable).unwrap().clone();
@@ -268,14 +281,10 @@ async fn demo_playlists_can_be_queued_and_filled() {
         playlist: calm.clone(),
         index: 1,
     });
-    let Event::Queue(queue) = wait_for(
+    let queue = wait_for_event!(
         &handle,
-        |e| matches!(e, Event::Queue(q) if q.next.len() == before.next.len() + 5),
-    )
-    .await
-    else {
-        unreachable!()
-    };
+        Event::Queue(q) if q.next.len() == before.next.len() + 5 => q
+    );
     assert_eq!(queue.next[0], before.next[0]);
     assert_eq!(queue.next[1].name, "Fog");
     assert_eq!(queue.next[6], before.next[1]);
@@ -327,15 +336,10 @@ async fn demo_playlists_can_be_queued_and_filled() {
     handle.send(Command::LoadPlaylistTracks {
         playlist: calm.clone(),
     });
-    let Event::PlaylistTracks {
-        id,
-        tracks,
-        total,
-        edits,
-    } = wait_for(&handle, |e| matches!(e, Event::PlaylistTracks { .. })).await
-    else {
-        unreachable!()
-    };
+    let (id, tracks, total, edits) = wait_for_event!(
+        &handle,
+        Event::PlaylistTracks { id, tracks, total, edits, } => (id, tracks, total, edits)
+    );
     assert_eq!(id, calm.id);
     assert_eq!(tracks.len(), 6);
     assert_eq!(total, 6);
@@ -414,13 +418,10 @@ async fn demo_playlists_keep_the_order_given_to_them() {
     let (handle, sink, commands) = backend::channel(|| {});
     let task = tokio::spawn(demo::run(commands, sink, timings()));
     handle.send(Command::Login { client_id: None });
-    let Event::Playlists(PlaylistsStatus::Loaded(playlists)) = wait_for(&handle, |e| {
-        matches!(e, Event::Playlists(PlaylistsStatus::Loaded(_)))
-    })
-    .await
-    else {
-        unreachable!()
-    };
+    let playlists = wait_for_event!(
+        &handle,
+        Event::Playlists(PlaylistsStatus::Loaded(playlists)) => playlists
+    );
     // The last playlist goes to the top.
     let last = playlists.last().unwrap().id.clone();
     handle.send(Command::EditLibrary(LibraryEdit::Move {
@@ -438,26 +439,19 @@ async fn demo_playlists_keep_the_order_given_to_them() {
         playlist: calm.clone(),
         edit: PlaylistEdit::Insert { index: None, track },
     });
-    let Event::Playlists(PlaylistsStatus::Loaded(edited)) = wait_for(&handle, |e| {
-        matches!(e, Event::Playlists(PlaylistsStatus::Loaded(lists))
-            if lists.iter().any(|p| p.id == calm.id && p.total == 6))
-    })
-    .await
-    else {
-        unreachable!()
-    };
+    let edited = wait_for_event!(
+        &handle,
+        Event::Playlists(PlaylistsStatus::Loaded(lists)) if lists.iter().any(|p| p.id == calm.id && p.total == 6) => lists
+    );
     assert_eq!(
         edited.iter().map(|p| &p.id).collect::<Vec<_>>(),
         ids.iter().collect::<Vec<_>>()
     );
     handle.send(Command::RefreshPlaylists);
-    let Event::Playlists(PlaylistsStatus::Loaded(refreshed)) = wait_for(&handle, |e| {
-        matches!(e, Event::Playlists(PlaylistsStatus::Loaded(_)))
-    })
-    .await
-    else {
-        unreachable!()
-    };
+    let refreshed = wait_for_event!(
+        &handle,
+        Event::Playlists(PlaylistsStatus::Loaded(refreshed)) => refreshed
+    );
     assert_eq!(refreshed, edited);
 
     drop(handle);
@@ -469,26 +463,20 @@ async fn demo_renames_the_users_playlists() {
     let (handle, sink, commands) = backend::channel(|| {});
     let task = tokio::spawn(demo::run(commands, sink, timings()));
     handle.send(Command::Login { client_id: None });
-    let Event::Playlists(PlaylistsStatus::Loaded(playlists)) = wait_for(&handle, |e| {
-        matches!(e, Event::Playlists(PlaylistsStatus::Loaded(_)))
-    })
-    .await
-    else {
-        unreachable!()
-    };
+    let playlists = wait_for_event!(
+        &handle,
+        Event::Playlists(PlaylistsStatus::Loaded(playlists)) => playlists
+    );
     let mine = playlists.iter().find(|p| p.editable).unwrap().clone();
 
     handle.send(Command::RenamePlaylist {
         playlist: mine.clone(),
         name: "Road Trip".into(),
     });
-    let Event::Playlists(PlaylistsStatus::Loaded(renamed)) = wait_for(&handle, |e| {
-        matches!(e, Event::Playlists(PlaylistsStatus::Loaded(_)))
-    })
-    .await
-    else {
-        unreachable!()
-    };
+    let renamed = wait_for_event!(
+        &handle,
+        Event::Playlists(PlaylistsStatus::Loaded(renamed)) => renamed
+    );
     let listed = renamed.iter().find(|p| p.id == mine.id).unwrap();
     assert_eq!(listed.name, "Road Trip");
     assert_eq!(renamed.len(), playlists.len());
@@ -512,20 +500,12 @@ async fn demo_creates_empty_playlists_at_the_top() {
         folder: None,
     });
     // The UI gets a message about the creation, and then the list has it.
-    let Event::PlaylistCreated { name, id } =
-        wait_for(&handle, |e| matches!(e, Event::PlaylistCreated { .. })).await
-    else {
-        unreachable!()
-    };
+    let (name, id) = wait_for_event!(&handle, Event::PlaylistCreated { name, id } => (name, id));
     assert_eq!(name, "Road Trip");
-    let Event::Playlists(PlaylistsStatus::Loaded(playlists)) = wait_for(&handle, |e| {
-        matches!(e, Event::Playlists(PlaylistsStatus::Loaded(lists))
-            if lists.iter().any(|p| p.name == "Road Trip"))
-    })
-    .await
-    else {
-        unreachable!()
-    };
+    let playlists = wait_for_event!(
+        &handle,
+        Event::Playlists(PlaylistsStatus::Loaded(lists)) if lists.iter().any(|p| p.name == "Road Trip") => lists
+    );
     let new = &playlists[0];
     assert_eq!(id.as_ref(), Some(&new.id));
     assert_eq!(new.name, "Road Trip");
@@ -546,11 +526,7 @@ async fn demo_playlists_can_be_created_in_a_folder() {
     let (handle, sink, commands) = backend::channel(|| {});
     let task = tokio::spawn(demo::run(commands, sink, timings()));
     handle.send(Command::Login { client_id: None });
-    let Event::Library { library, .. } =
-        wait_for(&handle, |e| matches!(e, Event::Library { .. })).await
-    else {
-        unreachable!()
-    };
+    let library = wait_for_event!(&handle, Event::Library { library, .. } => library);
     wait_for(&handle, |e| {
         matches!(e, Event::Playlists(PlaylistsStatus::Loaded(_)))
     })
@@ -578,13 +554,10 @@ async fn demo_playlists_can_be_created_in_a_folder() {
     assert_eq!(edits, 1);
     let folder = library.folder(&id).expect("the folder is kept");
     assert_eq!(folder.name, "Concerts");
-    let Event::Playlists(PlaylistsStatus::Loaded(playlists)) = wait_for(&handle, |e| {
-        matches!(e, Event::Playlists(PlaylistsStatus::Loaded(_)))
-    })
-    .await
-    else {
-        unreachable!()
-    };
+    let playlists = wait_for_event!(
+        &handle,
+        Event::Playlists(PlaylistsStatus::Loaded(playlists)) => playlists
+    );
     // Listed first: its folder is at the top.
     assert_eq!(playlists[0].name, "Resurrection Fest");
     assert_eq!(folder.first_playlist(), Some(playlists[0].id.as_str()));
@@ -598,21 +571,12 @@ async fn the_album_of_the_current_track_can_be_opened() {
     let (handle, sink, commands) = backend::channel(|| {});
     let task = tokio::spawn(demo::run(commands, sink, timings()));
     handle.send(Command::Login { client_id: None });
-    let Event::Queue(queue) = wait_for(
-        &handle,
-        |e| matches!(e, Event::Queue(q) if q.current.is_some()),
-    )
-    .await
-    else {
-        unreachable!()
-    };
+    let queue = wait_for_event!(&handle, Event::Queue(q) if q.current.is_some() => q);
     let current = queue.current.unwrap();
     let id = current.album_id.clone().expect("demo tracks have an album");
 
     handle.send(Command::LoadAlbum { id: id.clone() });
-    let Event::Album(album) = wait_for(&handle, |e| matches!(e, Event::Album(_))).await else {
-        unreachable!()
-    };
+    let album = wait_for_event!(&handle, Event::Album(album) => album);
     assert_eq!(album.id, id);
     assert_eq!(album.name, current.album);
     assert!(album.year.is_some());
@@ -635,14 +599,7 @@ async fn an_artist_opens_with_their_releases_which_can_be_queued_or_added_to_pla
     let (handle, sink, commands) = backend::channel(|| {});
     let task = tokio::spawn(demo::run(commands, sink, timings()));
     handle.send(Command::Login { client_id: None });
-    let Event::Queue(queue) = wait_for(
-        &handle,
-        |e| matches!(e, Event::Queue(q) if q.current.is_some()),
-    )
-    .await
-    else {
-        unreachable!()
-    };
+    let queue = wait_for_event!(&handle, Event::Queue(q) if q.current.is_some() => q);
     let current = queue.current.unwrap();
     let id = current
         .artist_id(0)
@@ -650,9 +607,7 @@ async fn an_artist_opens_with_their_releases_which_can_be_queued_or_added_to_pla
         .to_owned();
 
     handle.send(Command::LoadArtist { id: id.clone() });
-    let Event::Artist(artist) = wait_for(&handle, |e| matches!(e, Event::Artist(_))).await else {
-        unreachable!()
-    };
+    let artist = wait_for_event!(&handle, Event::Artist(artist) => artist);
     assert_eq!(artist.id, id);
     assert_eq!(artist.name, current.artists[0]);
     let kinds: Vec<_> = artist.releases.iter().map(|r| r.kind).collect();
@@ -719,11 +674,7 @@ async fn an_artist_opens_with_their_releases_which_can_be_queued_or_added_to_pla
         id: single.id.clone(),
         name: single.name.clone(),
     });
-    let Event::FoundAlbumInPlaylist { tracks, .. } =
-        wait_for(&handle, |e| matches!(e, Event::FoundAlbumInPlaylist { .. })).await
-    else {
-        unreachable!()
-    };
+    let tracks = wait_for_event!(&handle, Event::FoundAlbumInPlaylist { tracks, .. } => tracks);
     assert_eq!(tracks.len(), count);
     handle.send(Command::EditPlaylist {
         playlist: calm.clone(),
@@ -767,11 +718,7 @@ async fn demo_keeps_liked_songs() {
     };
 
     handle.send(check());
-    let Event::LikedStates(states) =
-        wait_for(&handle, |e| matches!(e, Event::LikedStates(_))).await
-    else {
-        unreachable!()
-    };
+    let states = wait_for_event!(&handle, Event::LikedStates(states) => states);
     assert_eq!(
         states,
         vec![(liked.uri.clone(), true), (other.uri.clone(), false)]
@@ -786,11 +733,7 @@ async fn demo_keeps_liked_songs() {
         liked: true,
     });
     handle.send(check());
-    let Event::LikedStates(states) =
-        wait_for(&handle, |e| matches!(e, Event::LikedStates(_))).await
-    else {
-        unreachable!()
-    };
+    let states = wait_for_event!(&handle, Event::LikedStates(states) => states);
     assert_eq!(
         states,
         vec![(liked.uri.clone(), false), (other.uri.clone(), true)]
@@ -805,20 +748,10 @@ async fn music_sent_to_the_phone_is_not_controlled_until_it_comes_back() {
     let (handle, sink, commands) = backend::channel(|| {});
     let task = tokio::spawn(demo::run(commands, sink, timings()));
     handle.send(Command::Login { client_id: None });
-    let Event::Queue(queue) = wait_for(
-        &handle,
-        |e| matches!(e, Event::Queue(q) if q.current.is_some()),
-    )
-    .await
-    else {
-        unreachable!()
-    };
+    let queue = wait_for_event!(&handle, Event::Queue(q) if q.current.is_some() => q);
     let playing = queue.current.unwrap();
     handle.send(Command::RefreshDevices);
-    let Event::Devices(devices) = wait_for(&handle, |e| matches!(e, Event::Devices(_))).await
-    else {
-        unreachable!()
-    };
+    let devices = wait_for_event!(&handle, Event::Devices(devices) => devices);
     let phone = devices
         .into_iter()
         .find(|d| d.name == "Nuria's phone")
@@ -827,11 +760,7 @@ async fn music_sent_to_the_phone_is_not_controlled_until_it_comes_back() {
     handle.send(Command::TransferPlayback {
         device_id: phone.id.clone(),
     });
-    let Event::PlayingElsewhere(Some(device)) =
-        wait_for(&handle, |e| matches!(e, Event::PlayingElsewhere(Some(_)))).await
-    else {
-        unreachable!()
-    };
+    let device = wait_for_event!(&handle, Event::PlayingElsewhere(Some(device)) => device);
     assert_eq!(device.id, phone.id);
     wait_for(&handle, |e| {
         matches!(e, Event::Queue(q) if q.previous.is_empty() && q.current.is_none() && q.next.is_empty())
@@ -859,14 +788,7 @@ async fn music_sent_to_the_phone_is_not_controlled_until_it_comes_back() {
     // The music comes back: what the phone played, with its queue.
     handle.send(Command::StartWebPlayer);
     wait_for(&handle, |e| matches!(e, Event::PlayingElsewhere(None))).await;
-    let Event::Queue(queue) = wait_for(
-        &handle,
-        |e| matches!(e, Event::Queue(q) if q.current.is_some()),
-    )
-    .await
-    else {
-        unreachable!()
-    };
+    let queue = wait_for_event!(&handle, Event::Queue(q) if q.current.is_some() => q);
     assert_eq!(queue.current, Some(playing));
     assert!(!queue.next.is_empty() && queue.previous.is_empty());
 

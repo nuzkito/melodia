@@ -42,7 +42,7 @@ This file describes how the interface and the backend communicate, and how the r
 
 - `Timings` (`backend/timings.rs`) holds the waits of the backend. Put a new delay in `Timings`,
   not in a `const`.
-- `tests/backend_live.rs` runs the timings at 0.2× (`Timings::scaled`). `tests/backend_demo.rs`
+- `tests/backend_live/` runs the timings at 0.2× (`Timings::scaled`). `tests/backend_demo.rs`
   runs the demo timings at 0.1×.
 
 ### Requests to Spotify

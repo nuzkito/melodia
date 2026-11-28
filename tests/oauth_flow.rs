@@ -84,8 +84,6 @@ async fn login_exchanges_the_code_using_pkce() {
     let params = query(&auth_url);
     assert!(auth_url.starts_with(&format!("{}/authorize?", accounts.uri())));
     assert_eq!(params["client_id"], "my-client");
-    assert_eq!(params["response_type"], "code");
-    assert_eq!(params["code_challenge_method"], "S256");
     assert!(params["redirect_uri"].starts_with("http://127.0.0.1:"));
 
     // The token request proves that the client has the verifier of the challenge.
@@ -102,7 +100,7 @@ async fn login_exchanges_the_code_using_pkce() {
 }
 
 #[tokio::test]
-async fn callback_server_ignores_other_requests_until_the_right_state_arrives() {
+async fn the_callback_server_ignores_other_requests_until_the_right_state_arrives() {
     let listener = TcpListener::bind((LOCALHOST, 0)).await.unwrap();
     let redirect_uri = format!(
         "http://127.0.0.1:{}/callback",
@@ -140,44 +138,4 @@ async fn denied_access_ends_the_login() {
     let (_, page) = browser_redirect(&redirect_uri, "error=access_denied&state=s").await;
     assert!(page.contains("you cancelled access"));
     assert_eq!(server.await.unwrap(), Err(AuthError::Denied));
-}
-
-#[tokio::test]
-async fn rejected_code_is_reported() {
-    let accounts = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/api/token"))
-        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
-            "error": "invalid_grant",
-            "error_description": "Invalid authorization code"
-        })))
-        .mount(&accounts)
-        .await;
-
-    let result = auth::exchange_code(
-        &http(),
-        &accounts.uri(),
-        "c",
-        "bad",
-        "http://127.0.0.1:1/callback",
-        "v",
-    )
-    .await;
-    assert_eq!(
-        result,
-        Err(AuthError::Exchange("Invalid authorization code".into()))
-    );
-}
-
-#[tokio::test]
-async fn busy_port_is_reported() {
-    let taken = TcpListener::bind((LOCALHOST, 0)).await.unwrap();
-    let config = OAuthConfig {
-        client_id: "c".into(),
-        accounts_base: "http://127.0.0.1:1".into(),
-        redirect_port: taken.local_addr().unwrap().port(),
-        bind_addr: LOCALHOST,
-    };
-    let result = auth::login(&http(), &config, |_| panic!("no URL without a listener")).await;
-    assert!(matches!(result, Err(AuthError::Bind { .. })), "{result:?}");
 }

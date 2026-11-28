@@ -219,18 +219,7 @@ mod tests {
     use super::*;
 
     fn track(id: &str) -> Track {
-        Track {
-            uri: format!("spotify:track:{id}"),
-            name: id.to_uppercase(),
-            artists: vec![],
-            album: String::new(),
-            duration_ms: 200_000,
-            cover_small: None,
-            cover_large: None,
-            explicit: false,
-            album_id: None,
-            artist_ids: vec![],
-        }
+        crate::test_data::track(id, &id.to_uppercase())
     }
 
     fn playing(id: &str, progress_ms: u64, now: Instant) -> PlaybackSnapshot {
@@ -257,7 +246,7 @@ mod tests {
     }
 
     #[test]
-    fn pause_freezes_the_extrapolated_position() {
+    fn a_pause_stops_the_estimated_position() {
         let now = Instant::now();
         let state = playing("a", 10_000, now);
         let later = now + Duration::from_secs(5);
@@ -290,7 +279,7 @@ mod tests {
     }
 
     #[test]
-    fn next_without_known_queue_is_not_predicted() {
+    fn next_without_a_known_queue_is_not_predicted() {
         let now = Instant::now();
         let state = playing("a", 0, now);
         assert!(predict(&state, &PlayHistory::new(), &[], &PlayerAction::Next, now).is_none());
@@ -383,7 +372,7 @@ mod tests {
     }
 
     #[test]
-    fn seek_is_clamped_to_the_duration() {
+    fn a_seek_stops_at_the_duration() {
         let now = Instant::now();
         let state = playing("a", 0, now);
         let prediction = predict(
@@ -398,7 +387,7 @@ mod tests {
     }
 
     #[test]
-    fn expectations_ignore_stale_polls_until_met_or_expired() {
+    fn expectations_ignore_old_states_until_they_are_met_or_expire() {
         let now = Instant::now();
         let state = playing("a", 30_000, now);
         let expectation =
@@ -411,7 +400,7 @@ mod tests {
     }
 
     #[test]
-    fn expectations_for_each_action() {
+    fn each_action_has_its_own_expectation() {
         let now = Instant::now();
         let state = playing("a", 30_000, now);
         let mut paused = state.clone();

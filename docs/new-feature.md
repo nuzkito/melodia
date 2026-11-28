@@ -14,10 +14,10 @@ This file gives the steps to add a feature, from the Web API to the interface. B
    variant means.
 5. Change `live.rs` and `demo.rs`. The demo uses fake data. In `live.rs`, put slow work in a
    separate task. That task sends its result back to the task that owns the state. Add tests in
-   `tests/backend_live.rs`. If the feature applies, add tests in `tests/backend_demo.rs` too.
+   `tests/backend_live/`. If the feature applies, add tests in `tests/backend_demo.rs` too.
 6. In the interface, put the state in its view and the commands in `actions`. If the result is
    clear, add the optimistic update in `MusicApp::dispatch`. Add accessible labels. Use `anim` for
-   the animations. Add tests in `tests/ui.rs`.
+   the animations. Add tests in the matching module of `tests/ui/`.
 7. If a value must stay between sessions, add a field in `Settings` (`config.rs`). Use
    `#[serde(default, skip_serializing_if = …)]`, so that existing `settings.json` files still
    load. Write the field with `update_settings`. That function is atomic and locked.

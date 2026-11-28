@@ -1,6 +1,6 @@
 COMPOSE := docker compose run --rm
 
-.PHONY: help build-dev build-release smoke test lint demo web
+.PHONY: help build-dev build-release smoke test lint coverage demo web
 
 # The first target: `make` alone lists the targets and does not start a build.
 help:
@@ -9,6 +9,7 @@ help:
 	@echo "make smoke          demo app on Xvfb, screenshots in dist/screenshots/"
 	@echo "make test           all tests"
 	@echo "make lint           rustfmt and clippy"
+	@echo "make coverage       all tests with coverage, report in dist/coverage/html/"
 	@echo "make demo           app in demo mode (through WSLg)"
 	@echo "make web            landing page and update server on 127.0.0.1:8897"
 
@@ -28,6 +29,9 @@ test:
 
 lint:
 	$(COMPOSE) lint
+
+coverage:
+	$(COMPOSE) coverage
 
 demo:
 	MELODIA_DEMO=1 $(COMPOSE) --service-ports app

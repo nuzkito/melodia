@@ -269,14 +269,14 @@ mod tests {
     }
 
     #[test]
-    fn stagger_delays_items() {
+    fn the_stagger_delays_each_item() {
         assert_eq!(stagger(0.1, 0, 0.05, 0.2), 0.5);
         assert_eq!(stagger(0.1, 2, 0.05, 0.2), 0.0);
         assert_eq!(stagger(1.0, 2, 0.05, 0.2), 1.0);
     }
 
     #[test]
-    fn tween_retargets_from_the_current_value() {
+    fn a_tween_goes_to_a_new_target_from_its_current_value() {
         let ctx = Context::default();
         let id = Id::unique("tween");
         let mut value = 0.0;

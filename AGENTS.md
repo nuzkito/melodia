@@ -30,6 +30,7 @@ From an agent, always use `-T` and `-e CARGO_TERM_COLOR=never`:
 docker compose run --rm -T -e CARGO_TERM_COLOR=never test    # all tests (cargo nextest)
 docker compose run --rm -T -e CARGO_TERM_COLOR=never lint    # fmt --check and clippy -D warnings
 docker compose run --rm -T smoke                              # demo app on Xvfb → dist/screenshots/
+docker compose run --rm -T coverage                           # tests with coverage → dist/coverage/
 docker compose run --rm -T dev cargo fmt --all                # format the code
 # One test file, filtered by name
 docker compose run --rm -T -e CARGO_TERM_COLOR=never test cargo nextest run --locked --test ui volume
@@ -83,7 +84,12 @@ The other services (Windows build, Wine, landing page, browsers) and the Docker 
 - Keep comments short: a `//!` header in a few lines, a doc comment in one to four lines. Put longer
   explanations in [docs/](docs/), and refer to them («see `docs/queue.md`»).
 - No noise: no comments that repeat the name, describe the next line, or describe a change ("now…",
-  "fixed…").
+  "fixed…"). A doc comment does not repeat the body of a short function. A comment in a test tells
+  why, not what the next assertion checks.
+- A comment describes its own code, not other code. For example, it does not tell which other tests
+  check something: that comment becomes wrong when the other code changes.
+- Write each fact in one place. In other places (docs, `compose.yml`, `Makefile`, `Dockerfile`),
+  refer to it or keep one short line.
 - When behavior changes, update or delete the comments that describe it. `grep` the old name in
   `src/`, `tests/`, `docs/`, `docker/`, `player.html` and `frame_fade.js`. An incorrect comment is
   worse than no comment.

@@ -308,3 +308,28 @@ fn track_list(
         actions.push(Command::AddToQueue { track });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn album(year: Option<u16>, durations: &[u64]) -> Album {
+        let track = |duration_ms| Track {
+            duration_ms,
+            ..crate::test_data::track("bohemian", "Bohemian Rhapsody")
+        };
+        Album {
+            id: "opera".into(),
+            name: "A Night at the Opera".into(),
+            year,
+            tracks: durations.iter().copied().map(track).collect(),
+        }
+    }
+
+    #[test]
+    fn the_detail_line_leaves_out_the_parts_that_are_not_known() {
+        assert_eq!(detail_line(&album(None, &[354_000])), "6 min");
+        assert_eq!(detail_line(&album(Some(1975), &[])), "1975");
+        assert_eq!(detail_line(&album(None, &[])), "");
+    }
+}

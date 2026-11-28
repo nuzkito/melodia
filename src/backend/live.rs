@@ -3614,19 +3614,8 @@ mod tests {
     }
 
     #[test]
-    fn spotify_queue_padding_is_cut() {
-        let track = |id: &str| Track {
-            uri: format!("spotify:track:{id}"),
-            name: id.into(),
-            artists: vec![],
-            album: String::new(),
-            duration_ms: 0,
-            cover_small: None,
-            cover_large: None,
-            explicit: false,
-            album_id: None,
-            artist_ids: vec![],
-        };
+    fn the_padding_of_spotify_s_queue_is_cut() {
+        let track = |id: &str| crate::test_data::track(id, id);
         let ids = |tracks: Vec<Track>| tracks.into_iter().map(|t| t.name).collect::<String>();
         let tracks = |ids: &str| {
             ids.chars()
@@ -3643,18 +3632,7 @@ mod tests {
 
     #[test]
     fn local_files_are_not_sent_to_spotify() {
-        let track = |uri: &str| Track {
-            uri: uri.into(),
-            name: String::new(),
-            artists: vec![],
-            album: String::new(),
-            duration_ms: 0,
-            cover_small: None,
-            cover_large: None,
-            explicit: false,
-            album_id: None,
-            artist_ids: vec![],
-        };
+        let track = crate::test_data::track_with_uri;
         let uris = queue_uris(
             &track("spotify:track:a"),
             &[track("spotify:local:x"), track("spotify:track:b")],
@@ -3663,7 +3641,7 @@ mod tests {
     }
 
     #[test]
-    fn prefers_active_then_computer_devices() {
+    fn an_active_device_is_preferred_then_a_computer() {
         let devices = [
             device("phone", "Smartphone", false),
             device("pc", "Computer", false),
@@ -3694,7 +3672,7 @@ mod tests {
     }
 
     #[test]
-    fn capitalizes_messages() {
+    fn a_message_starts_with_a_capital_letter() {
         assert_eq!(capitalize("you cancelled"), "You cancelled");
         assert_eq!(capitalize(""), "");
     }

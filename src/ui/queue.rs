@@ -1652,3 +1652,55 @@ fn layout<'a>(
 fn row_id(key: u64) -> Id {
     Id::unique(("queue-row", key))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(id: char) -> Track {
+        crate::test_data::track(&id.to_string(), &id.to_string())
+    }
+
+    /// The names of the tracks of `queue` that can move, with "-" for the others.
+    fn movable(queue: &QueueSnapshot) -> String {
+        whole_queue(queue)
+            .enumerate()
+            .map(|(i, track)| {
+                if can_move(queue, i) {
+                    track.name.as_str()
+                } else {
+                    "-"
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn without_a_current_track_only_the_sent_next_track_cannot_move() {
+        let mut queue = QueueSnapshot {
+            previous: vec![track('a')],
+            current: None,
+            next: vec![track('d'), track('e')],
+            edits: 0,
+            next_locked: false,
+        };
+        assert_eq!(movable(&queue), "ade");
+        queue.next_locked = true;
+        assert_eq!(movable(&queue), "a-e");
+    }
+
+    #[test]
+    fn an_entry_is_in_sight_when_half_of_it_or_more_shows() {
+        let view = Rect::from_min_max(pos2(0.0, 0.0), pos2(300.0, 200.0));
+        let placed = |top: f32, card: bool| Placed {
+            key: 1,
+            rect: Rect::from_min_size(pos2(0.0, top), vec2(300.0, 40.0)),
+            card,
+        };
+        assert!(placed(100.0, false).in_sight(view));
+        assert!(placed(180.0, false).in_sight(view));
+        assert!(!placed(181.0, false).in_sight(view));
+        assert!(!placed(-21.0, false).in_sight(view));
+        assert!(placed(500.0, true).in_sight(view));
+    }
+}

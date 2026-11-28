@@ -417,7 +417,7 @@ mod tests {
     }
 
     #[test]
-    fn answers_expire() {
+    fn the_answers_expire() {
         let now = SystemTime::now();
         let mut cache = ResponseCache::default();
         cache.store_search("queen", 0, raw(42), now);
@@ -428,7 +428,7 @@ mod tests {
     }
 
     #[test]
-    fn answers_from_the_future_expire_too() {
+    fn answers_from_the_future_also_expire() {
         // The clock went back after the read.
         let now = SystemTime::now();
         let mut cache = ResponseCache::default();
@@ -533,7 +533,7 @@ mod tests {
     }
 
     #[test]
-    fn clearing_forgets_everything() {
+    fn a_clear_forgets_everything() {
         let now = SystemTime::now();
         let mut cache = ResponseCache::default();
         cache.store_search("queen", 0, raw(42), now);

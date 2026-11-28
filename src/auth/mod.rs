@@ -185,7 +185,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn authorize_url_contains_pkce_parameters() {
+    fn the_authorize_url_has_the_pkce_parameters() {
         let url = authorize_url(
             "https://accounts.spotify.com",
             "client123",
@@ -203,5 +203,50 @@ mod tests {
         assert_eq!(params["code_challenge"], "challenge");
         assert_eq!(params["state"], "state42");
         assert!(params["scope"].contains("user-modify-playback-state"));
+    }
+
+    #[tokio::test]
+    async fn a_rejected_code_tells_spotify_s_reason() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let accounts = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/token"))
+            .respond_with(ResponseTemplate::new(400).set_body_json(serde_json::json!({
+                "error": "invalid_grant",
+                "error_description": "Invalid authorization code"
+            })))
+            .mount(&accounts)
+            .await;
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let result = exchange_code(
+            &http,
+            &accounts.uri(),
+            "c",
+            "bad",
+            "http://127.0.0.1:1/callback",
+            "v",
+        )
+        .await;
+        assert_eq!(
+            result,
+            Err(AuthError::Exchange("Invalid authorization code".into()))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_busy_port_ends_the_login_before_the_browser_opens() {
+        let localhost = IpAddr::from([127, 0, 0, 1]);
+        let taken = TcpListener::bind((localhost, 0)).await.unwrap();
+        let config = OAuthConfig {
+            client_id: "c".into(),
+            accounts_base: "http://127.0.0.1:1".into(),
+            redirect_port: taken.local_addr().unwrap().port(),
+            bind_addr: localhost,
+        };
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let result = login(&http, &config, |_| panic!("no URL without a listener")).await;
+        assert!(matches!(result, Err(AuthError::Bind { .. })), "{result:?}");
     }
 }

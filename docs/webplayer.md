@@ -22,7 +22,7 @@ controls the music in this app: volume, pause and resume, and the reports of the
   open no windows. The iframes of the SDK can navigate. The host accepts IPC messages only from
   the player page.
 - Outside Windows there is no host. The state is `Unavailable`. The tests use `fake_host`
-  (`tests/backend_live.rs`), which has the same protocol.
+  (`tests/backend_live/`), which has the same protocol.
 
 ## Close and resume position
 

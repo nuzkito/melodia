@@ -486,3 +486,89 @@ pub fn channel(
         command_rx,
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicUsize;
+
+    use super::*;
+
+    #[test]
+    fn a_sent_command_counts_as_work_until_the_backend_handles_it() {
+        let (handle, sink, mut commands) = channel(|| {});
+        assert_eq!(handle.work().snapshot(), (0, true));
+        handle.send(Command::Pause);
+        assert_eq!(handle.work().snapshot(), (0, false));
+        assert_eq!(commands.try_recv().ok(), Some(Command::Pause));
+        sink.command_done();
+        assert_eq!(handle.work().snapshot(), (1, true));
+    }
+
+    #[test]
+    fn a_spawned_task_counts_as_work_until_its_guard_drops() {
+        let (handle, sink, _commands) = channel(|| {});
+        let guard = sink.work_guard();
+        assert_eq!(handle.work().snapshot(), (0, false));
+        drop(guard);
+        assert_eq!(handle.work().snapshot(), (1, true));
+    }
+
+    #[test]
+    fn a_command_to_a_stopped_backend_does_not_count_as_work() {
+        let (mut handle, _sink, commands) = channel(|| {});
+        drop(commands);
+        handle.send(Command::Resume);
+        assert_eq!(handle.work().snapshot(), (1, true));
+        // After the shutdown, the handle also drops the commands.
+        handle.shut_down();
+        handle.send(Command::Next);
+        assert_eq!(handle.work().snapshot(), (2, true));
+    }
+
+    #[test]
+    fn each_event_wakes_the_interface_up() {
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&wakes);
+        let (handle, sink, _commands) = channel(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        });
+        sink.toast(ToastKind::Info, "Added to the queue");
+        sink.send(Event::LikedNeedsReauth);
+        assert_eq!(wakes.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            handle.try_recv(),
+            Some(Event::Toast(Toast {
+                kind: ToastKind::Info,
+                message: "Added to the queue".into(),
+            }))
+        );
+        assert_eq!(handle.try_recv(), Some(Event::LikedNeedsReauth));
+        assert_eq!(handle.try_recv(), None);
+    }
+
+    #[test]
+    fn an_event_after_the_interface_closed_wakes_nothing() {
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&wakes);
+        let (handle, sink, _commands) = channel(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        });
+        drop(handle);
+        sink.send(Event::LikedNeedsReauth);
+        assert_eq!(wakes.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn the_debug_text_of_an_image_leaves_out_its_pixels() {
+        let image = DecodedImage {
+            width: 2,
+            height: 1,
+            rgba: vec![255; 8],
+            accent: Some([200, 30, 40]),
+        };
+        assert_eq!(
+            format!("{image:?}"),
+            "DecodedImage { width: 2, height: 1, accent: Some([200, 30, 40]), .. }"
+        );
+    }
+}

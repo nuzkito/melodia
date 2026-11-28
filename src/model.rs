@@ -678,18 +678,7 @@ mod tests {
     use super::*;
 
     fn track(id: &str) -> Track {
-        Track {
-            uri: format!("spotify:track:{id}"),
-            name: id.to_uppercase(),
-            artists: vec![],
-            artist_ids: vec![],
-            album: String::new(),
-            duration_ms: 1000,
-            cover_small: None,
-            cover_large: None,
-            explicit: false,
-            album_id: None,
-        }
+        crate::test_data::track(id, &id.to_uppercase())
     }
 
     #[test]
@@ -821,7 +810,7 @@ mod tests {
     }
 
     #[test]
-    fn moves_tracks_forward_and_backward() {
+    fn tracks_move_forward_and_backward() {
         let mut next = tracks("abcd");
         assert!(apply(&move_edit(0, 2, "a"), &mut next, 0));
         assert_eq!(ids(&next), "bcad");
@@ -834,7 +823,7 @@ mod tests {
     }
 
     #[test]
-    fn moves_are_counted_over_the_whole_queue() {
+    fn a_move_counts_over_the_whole_queue() {
         // "ab" played, "c" plays, "de" come next.
         assert_eq!(
             edited("ab|c|de", &move_edit(4, 3, "e"), 0).as_deref(),
@@ -898,7 +887,7 @@ mod tests {
     }
 
     #[test]
-    fn inserts_tracks_at_a_position() {
+    fn tracks_are_inserted_at_a_position() {
         let mut next = tracks("ab");
         let insert = |index, id: &str| QueueEdit::Insert {
             index,
@@ -914,7 +903,7 @@ mod tests {
     }
 
     #[test]
-    fn inserts_whole_lists_while_they_fit() {
+    fn whole_lists_are_inserted_while_they_fit() {
         let mut next = tracks("ab");
         let many = |index, ids: &str| QueueEdit::InsertMany {
             index,
@@ -980,7 +969,7 @@ mod tests {
     }
 
     #[test]
-    fn removes_tracks_found_by_uri() {
+    fn tracks_are_removed_by_their_uri() {
         let remove = |index, id: &str| QueueEdit::Remove {
             index,
             uri: track(id).uri,
@@ -998,7 +987,7 @@ mod tests {
     }
 
     #[test]
-    fn removes_previous_tracks_found_by_uri() {
+    fn previous_tracks_are_removed_by_their_uri() {
         let remove = |index, id: &str| QueueEdit::RemovePrevious {
             index,
             uri: track(id).uri,
@@ -1014,7 +1003,7 @@ mod tests {
     }
 
     #[test]
-    fn positions_are_resolved_near_the_hint() {
+    fn a_position_is_found_near_its_hint() {
         let previous = tracks("aba");
         let next = tracks("cd");
         let uri = |id: &str| track(id).uri;

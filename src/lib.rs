@@ -10,6 +10,8 @@ pub mod icon;
 pub mod model;
 pub mod playback;
 pub mod spotify;
+#[cfg(test)]
+mod test_data;
 pub mod ui;
 pub mod update;
 pub mod util;

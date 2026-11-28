@@ -626,3 +626,68 @@ impl SearchView {
         widgets::scroll_hints(ui, &scrolled, (0.0, 0.0));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(name: &str) -> Track {
+        crate::test_data::track(&name.replace(' ', ""), name)
+    }
+
+    fn page(offset: u32, names: &[&str], total: u32) -> SearchPage {
+        SearchPage {
+            query: "queen".into(),
+            offset,
+            tracks: names.iter().map(|name| track(name)).collect(),
+            albums: vec![],
+            artists: vec![],
+            total,
+        }
+    }
+
+    /// A view with the first page of results for "queen".
+    fn searched(names: &[&str], total: u32) -> SearchView {
+        let mut view = SearchView::default();
+        view.restore("queen".into(), &mut Vec::new());
+        view.on_results(page(0, names, total), 1.0);
+        view
+    }
+
+    fn names(view: &SearchView) -> Vec<&str> {
+        view.results
+            .iter()
+            .filter_map(|hit| match hit {
+                Hit::Track(track) => Some(track.name.as_str()),
+                Hit::Album(_) | Hit::Artist(_) => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_next_page_adds_its_songs_and_a_page_at_a_different_offset_is_ignored() {
+        let mut view = searched(&["Bohemian Rhapsody"], 2);
+        view.load_more(&mut Vec::new());
+        view.on_results(page(5, &["Innuendo"], 2), 2.0);
+        assert_eq!(names(&view), ["Bohemian Rhapsody"]);
+        view.on_results(page(1, &["Love of My Life"], 2), 3.0);
+        assert_eq!(names(&view), ["Bohemian Rhapsody", "Love of My Life"]);
+        assert!(!view.has_more);
+        assert!(!view.loading_more);
+    }
+
+    #[test]
+    fn a_failed_search_shows_its_error_and_a_failed_next_page_does_not() {
+        let mut view = SearchView::default();
+        view.restore("queen".into(), &mut Vec::new());
+        view.on_search_failed("queen", 0, "no connection".into());
+        assert_eq!(view.error.as_deref(), Some("no connection"));
+
+        let mut view = searched(&["Bohemian Rhapsody"], 2);
+        view.load_more(&mut Vec::new());
+        view.on_search_failed("queen", 1, "no connection".into());
+        assert_eq!(view.error, None);
+        assert!(!view.loading_more);
+        assert_eq!(names(&view), ["Bohemian Rhapsody"]);
+    }
+}

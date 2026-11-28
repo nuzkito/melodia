@@ -80,20 +80,7 @@ pub fn write(config_dir: &Path, queue: Option<&SavedQueue>) -> io::Result<()> {
 mod tests {
     use super::*;
 
-    fn track(id: &str, name: &str) -> Track {
-        Track {
-            uri: format!("spotify:track:{id}"),
-            name: name.into(),
-            artists: vec!["Queen".into()],
-            album: "Greatest Hits".into(),
-            duration_ms: 240_000,
-            cover_small: None,
-            cover_large: None,
-            explicit: false,
-            album_id: None,
-            artist_ids: vec![],
-        }
-    }
+    use crate::test_data::track;
 
     #[test]
     fn the_queue_is_read_back_as_it_was_saved() {

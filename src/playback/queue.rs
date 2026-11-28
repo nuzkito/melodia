@@ -175,18 +175,7 @@ mod tests {
     use super::*;
 
     fn track(id: &str) -> Track {
-        Track {
-            uri: format!("spotify:track:{id}"),
-            name: id.to_uppercase(),
-            artists: vec![],
-            album: String::new(),
-            duration_ms: 200_000,
-            cover_small: None,
-            cover_large: None,
-            explicit: false,
-            album_id: None,
-            artist_ids: vec![],
-        }
+        crate::test_data::track(id, &id.to_uppercase())
     }
 
     fn tracks(ids: &str) -> Vec<Track> {
@@ -305,7 +294,7 @@ mod tests {
     }
 
     #[test]
-    fn going_back_and_unknown_music() {
+    fn going_back_is_followed_and_unknown_music_is_lost() {
         let now = Instant::now();
         let (mut history, mut upcoming, mut plan) = setup(now);
         let step = spotify_plays("z", &mut history, &mut upcoming, &mut plan, now);

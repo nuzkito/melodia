@@ -849,3 +849,61 @@ fn rename_field(
         open.renaming = None;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(name: &str) -> Track {
+        crate::test_data::track(&name.replace(' ', ""), name)
+    }
+
+    fn playlist(total: u32) -> Playlist {
+        Playlist {
+            id: "nuria".into(),
+            name: "Canciones de Nuria".into(),
+            owner: "Nuria".into(),
+            total,
+            cover: None,
+            editable: true,
+            snapshot: None,
+        }
+    }
+
+    #[test]
+    fn the_view_knows_if_a_playlist_has_a_track_only_after_it_read_all_tracks() {
+        let mut view = PlaylistTracksView::default();
+        let rhapsody = track("Bohemian Rhapsody");
+        assert_eq!(view.has(&playlist(2), &rhapsody.uri), None);
+        view.on_tracks("nuria", vec![rhapsody.clone()], 2, 1.0);
+        assert_eq!(view.has(&playlist(2), &rhapsody.uri), Some(true));
+        // One of the two tracks is not known.
+        assert_eq!(view.has(&playlist(2), "spotify:track:other"), None);
+        assert_eq!(view.has(&playlist(1), "spotify:track:other"), Some(false));
+    }
+
+    #[test]
+    fn an_add_at_the_end_of_a_partly_shown_playlist_changes_only_the_count() {
+        let mut view = PlaylistTracksView::default();
+        view.open(playlist(600), 1.0, &mut Vec::new());
+        view.on_tracks("nuria", vec![track("Bohemian Rhapsody")], 600, 2.0);
+        let edit = PlaylistEdit::Append {
+            tracks: vec![track("Love of My Life")],
+        };
+        view.on_edit(&playlist(600), &edit);
+        let open = view.open.as_ref().expect("the playlist is open");
+        assert_eq!(
+            open.tracks.as_deref(),
+            Some(&[track("Bohemian Rhapsody")][..])
+        );
+        assert_eq!(open.playlist.total, 601);
+    }
+
+    #[test]
+    fn a_deleted_playlist_closes() {
+        let mut view = PlaylistTracksView::default();
+        view.open(playlist(1), 1.0, &mut Vec::new());
+        view.on_playlists(&[], &mut Vec::new());
+        assert!(!view.is_open());
+    }
+}

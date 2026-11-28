@@ -96,7 +96,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn formats_durations() {
+    fn a_duration_shows_as_minutes_and_seconds() {
         assert_eq!(format_duration(0), "0:00");
         assert_eq!(format_duration(9_999), "0:09");
         assert_eq!(format_duration(61_000), "1:01");
@@ -105,7 +105,7 @@ mod tests {
     }
 
     #[test]
-    fn formats_long_durations_in_minutes() {
+    fn a_long_duration_shows_in_hours_and_minutes() {
         assert_eq!(format_long_duration(0), "1 min");
         assert_eq!(format_long_duration(225_000), "4 min");
         assert_eq!(format_long_duration(3_600_000), "1 h");
@@ -114,14 +114,14 @@ mod tests {
     }
 
     #[test]
-    fn counts_in_singular_or_plural() {
+    fn a_count_uses_the_singular_or_the_plural() {
         assert_eq!(plural(0, "song", "songs"), "0 songs");
         assert_eq!(plural(1, "song", "songs"), "1 song");
         assert_eq!(plural(12, "album", "albums"), "12 albums");
     }
 
     #[test]
-    fn normalizes_accents_and_case() {
+    fn the_search_text_ignores_accents_and_case() {
         assert_eq!(normalize_for_search("Corazón ÑANDÚ"), "corazon nandu");
         assert_eq!(normalize_for_search("Ça va"), "ca va");
     }
@@ -134,8 +134,8 @@ mod tests {
     }
 
     #[test]
-    fn initial_skips_symbols() {
-        assert_eq!(initial("nuzkito"), "N");
+    fn the_initial_skips_symbols() {
+        assert_eq!(initial("nuria"), "N");
         assert_eq!(initial("  @ana"), "A");
         assert_eq!(initial(""), "?");
     }

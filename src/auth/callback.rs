@@ -196,7 +196,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn extracts_code_when_state_matches() {
+    fn the_code_is_read_when_the_state_matches() {
         assert_eq!(
             parse_callback("/callback?code=abc%2B1&state=xyz", "xyz"),
             CallbackOutcome::Code("abc+1".into())
@@ -204,7 +204,7 @@ mod tests {
     }
 
     #[test]
-    fn ignores_other_paths() {
+    fn other_paths_are_ignored() {
         assert_eq!(
             parse_callback("/favicon.ico", "xyz"),
             CallbackOutcome::Ignored
@@ -213,7 +213,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_callbacks_for_other_attempts() {
+    fn callbacks_of_other_attempts_are_rejected() {
         assert_eq!(
             parse_callback("/callback?code=abc&state=old", "xyz"),
             CallbackOutcome::Rejected
@@ -225,7 +225,7 @@ mod tests {
     }
 
     #[test]
-    fn reports_denied_access_and_provider_errors() {
+    fn denied_access_and_provider_errors_end_the_login() {
         assert_eq!(
             parse_callback("/callback?error=access_denied&state=xyz", "xyz"),
             CallbackOutcome::Failed(AuthError::Denied)
@@ -241,7 +241,7 @@ mod tests {
     }
 
     #[test]
-    fn pages_escape_messages() {
+    fn the_pages_escape_their_messages() {
         let html = page("Error", "<script>alert(1)</script>", false);
         assert!(!html.contains("<script>alert"));
         assert!(html.contains("&lt;script&gt;"));

@@ -269,15 +269,7 @@ mod tests {
     fn track(id: char) -> Track {
         Track {
             uri: uri(id),
-            name: id.to_string(),
-            artists: vec![],
-            album: String::new(),
-            duration_ms: 1000,
-            cover_small: None,
-            cover_large: None,
-            explicit: false,
-            album_id: None,
-            artist_ids: vec![],
+            ..crate::test_data::track("", &id.to_string())
         }
     }
 
@@ -296,7 +288,7 @@ mod tests {
     }
 
     #[test]
-    fn moves_count_every_entry() {
+    fn a_move_counts_every_entry() {
         let mut list = mirror("a_bc");
         // "a" after "b": before "c", which is the fourth entry.
         assert_eq!(list.plan(&moved(0, 1, 'a')), Ok(reorder(0, 3)));
@@ -321,7 +313,7 @@ mod tests {
     }
 
     #[test]
-    fn a_single_copy_is_removed_by_uri() {
+    fn a_single_copy_is_removed_by_its_uri() {
         let mut list = mirror("ab_c");
         assert_eq!(
             list.plan(&removed(1, 'b')),

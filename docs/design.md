@@ -290,5 +290,5 @@ animations.
 2. Take colors, fonts and radii from `theme.rs`. Take the accent as a parameter.
 3. Use `custom_button` for interactive areas.
 4. Animate only with `ui/anim.rs`. Stop the frame requests when the animation ends.
-5. Add the accessible label and a UI test in `tests/ui.rs` that finds the element by it.
+5. Add the accessible label and a UI test in `tests/ui/` that finds the element by it.
 6. Update this file when you add a component, change a value, or add a color, size or radius.

@@ -174,18 +174,7 @@ mod tests {
     use super::*;
 
     fn track(id: &str) -> Track {
-        Track {
-            uri: format!("spotify:track:{id}"),
-            name: id.to_uppercase(),
-            artists: vec!["Artist".into()],
-            album: "Album".into(),
-            duration_ms: 180_000,
-            cover_small: None,
-            cover_large: None,
-            explicit: false,
-            album_id: None,
-            artist_ids: vec![],
-        }
+        crate::test_data::track(id, &id.to_uppercase())
     }
 
     fn names(history: &PlayHistory) -> Vec<String> {
@@ -193,7 +182,7 @@ mod tests {
     }
 
     #[test]
-    fn previous_track_is_recorded_when_the_track_changes() {
+    fn the_previous_track_is_recorded_when_the_track_changes() {
         let now = Instant::now();
         let mut history = PlayHistory::new();
         assert!(history.observe(Some(&track("a")), now));
@@ -204,7 +193,7 @@ mod tests {
     }
 
     #[test]
-    fn same_track_only_updates_metadata() {
+    fn the_same_track_only_updates_its_data() {
         let now = Instant::now();
         let mut history = PlayHistory::new();
         history.observe(Some(&track("a")), now);
@@ -219,7 +208,7 @@ mod tests {
     }
 
     #[test]
-    fn going_back_pops_the_last_entry() {
+    fn going_back_takes_the_last_entry() {
         let now = Instant::now();
         let mut history = PlayHistory::new();
         for id in ["a", "b", "c"] {
@@ -232,7 +221,7 @@ mod tests {
     }
 
     #[test]
-    fn replaying_without_hint_is_a_new_entry() {
+    fn a_replay_without_a_hint_is_a_new_entry() {
         let now = Instant::now();
         let mut history = PlayHistory::new();
         for id in ["a", "b", "a"] {
@@ -242,7 +231,7 @@ mod tests {
     }
 
     #[test]
-    fn expired_hint_is_ignored() {
+    fn an_expired_hint_is_ignored() {
         let now = Instant::now();
         let mut history = PlayHistory::new();
         for id in ["a", "b"] {
@@ -254,7 +243,7 @@ mod tests {
     }
 
     #[test]
-    fn nothing_playing_keeps_history() {
+    fn nothing_playing_keeps_the_history() {
         let now = Instant::now();
         let mut history = PlayHistory::new();
         history.observe(Some(&track("a")), now);
@@ -265,7 +254,7 @@ mod tests {
     }
 
     #[test]
-    fn advancing_records_the_skipped_tracks() {
+    fn a_jump_ahead_records_the_skipped_tracks() {
         let now = Instant::now();
         let mut history = PlayHistory::new();
         history.observe(Some(&track("a")), now);
@@ -279,7 +268,7 @@ mod tests {
     }
 
     #[test]
-    fn rewinding_returns_what_comes_next_again() {
+    fn a_jump_back_puts_back_what_comes_next() {
         let now = Instant::now();
         let mut history = PlayHistory::new();
         for id in ["a", "b", "c", "d"] {
@@ -330,7 +319,7 @@ mod tests {
     }
 
     #[test]
-    fn history_is_capped() {
+    fn the_history_has_a_maximum_size() {
         let now = Instant::now();
         let mut history = PlayHistory::new();
         for i in 0..(MAX_HISTORY + 10) {

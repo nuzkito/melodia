@@ -116,7 +116,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn scaling_shortens_every_timing_alike() {
+    fn a_scale_shortens_all_timings_alike() {
         let short = Timings::scaled(0.1);
         assert_eq!(short.tick, Duration::from_millis(500));
         assert_eq!(short.expectation_ttl, EXPECTATION_TTL / 10);

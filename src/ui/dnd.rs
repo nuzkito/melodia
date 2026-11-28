@@ -422,3 +422,55 @@ pub fn drop_slot(ui: &Ui, rect: Rect, id: Id, over: bool, alpha: f32, accent: Co
     painter.rect_filled(bar, 1.5, accent.gamma_multiply(hot));
     a11y_label(ui, slot, id.with("label"), "It will go here");
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder() -> DragItem {
+        DragItem::Folder(DraggedFolder {
+            id: "folder-1".into(),
+            name: "Pablo".into(),
+            subtitle: "Folder · 3 playlists".into(),
+            color: Color32::RED,
+        })
+    }
+
+    #[test]
+    fn the_floating_copy_keeps_the_point_where_the_user_took_it() {
+        let dragged = Dragged {
+            item: folder(),
+            origin: DragOrigin::Playlists(0),
+            grab: vec2(10.0, 20.0),
+            size: vec2(300.0, 56.0),
+            card: false,
+            anchor: 28.0,
+            since: 0.0,
+        };
+        assert_eq!(dragged.top(100.0), 80.0);
+        assert_eq!(dragged.landing_y(100.0), 108.0);
+    }
+
+    #[test]
+    fn the_floating_copy_of_a_playlist_or_a_folder_shows_its_name_and_its_kind() {
+        let playlist = DragItem::Playlist(Playlist {
+            id: "nuria".into(),
+            name: "Canciones de Nuria".into(),
+            owner: "Nuria".into(),
+            total: 12,
+            cover: Some("https://i.scdn.co/image/nuria".into()),
+            editable: true,
+            snapshot: None,
+        });
+        assert_eq!(playlist.title(), "Canciones de Nuria");
+        assert_eq!(playlist.subtitle(), "Playlist · 12 songs");
+        assert_eq!(playlist.cover(), Some("https://i.scdn.co/image/nuria"));
+        assert_eq!(playlist.track(), None);
+
+        let folder = folder();
+        assert_eq!(folder.title(), "Pablo");
+        assert_eq!(folder.subtitle(), "Folder · 3 playlists");
+        assert_eq!(folder.cover(), None);
+        assert_eq!(folder.track(), None);
+    }
+}

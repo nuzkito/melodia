@@ -274,18 +274,7 @@ mod tests {
 
     #[test]
     fn only_songs_can_be_liked() {
-        let track = |uri: &str| Track {
-            uri: uri.into(),
-            name: "Under Pressure".into(),
-            artists: vec!["Queen".into()],
-            artist_ids: vec![None],
-            album: String::new(),
-            album_id: None,
-            duration_ms: 0,
-            cover_small: None,
-            cover_large: None,
-            explicit: false,
-        };
+        let track = crate::test_data::track_with_uri;
         assert!(can_like(&track("spotify:track:1")));
         assert!(!can_like(&track("spotify:local:Queen::Under+Pressure:248")));
     }

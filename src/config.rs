@@ -305,7 +305,7 @@ mod tests {
     }
 
     #[test]
-    fn environment_overrides_defaults() {
+    fn the_environment_overrides_the_defaults() {
         let dir = tempfile::tempdir().unwrap();
         let config = config_with(
             &[
@@ -345,7 +345,7 @@ mod tests {
     }
 
     #[test]
-    fn invalid_values_fall_back_to_defaults() {
+    fn values_that_are_not_valid_give_the_defaults() {
         let dir = tempfile::tempdir().unwrap();
         let config = config_with(
             &[
@@ -362,7 +362,7 @@ mod tests {
     }
 
     #[test]
-    fn saved_client_id_is_loaded_back() {
+    fn a_saved_client_id_is_read_back() {
         let dir = tempfile::tempdir().unwrap();
         let vars = [("MELODIA_CONFIG_DIR", dir.path().to_str().unwrap())];
         let mut config = config_with(&vars, &[]);
@@ -402,14 +402,14 @@ mod tests {
     fn the_playlist_library_is_remembered_per_account() {
         let dir = tempfile::tempdir().unwrap();
         let vars = [("MELODIA_CONFIG_DIR", dir.path().to_str().unwrap())];
-        assert_eq!(playlist_library(dir.path(), "alice"), None);
+        assert_eq!(playlist_library(dir.path(), "nuria"), None);
 
         let mut config = config_with(&vars, &[]);
         config
             .save_client_id("fedcba9876543210fedcba9876543210")
             .unwrap();
         let order = |ids: &[&str]| ids.iter().map(ToString::to_string).collect::<Vec<_>>();
-        let alice = Library::new(vec![
+        let nuria = Library::new(vec![
             LibraryItem::Folder(crate::model::Folder {
                 id: "folder-1".into(),
                 name: "Festivals".into(),
@@ -417,21 +417,21 @@ mod tests {
             }),
             LibraryItem::Playlist("a".into()),
         ]);
-        save_playlist_library(dir.path(), "alice", &alice).unwrap();
-        let bob = Library::from_order(&order(&["x", "y", "z"]));
-        save_playlist_library(dir.path(), "bob", &bob).unwrap();
+        save_playlist_library(dir.path(), "nuria", &nuria).unwrap();
+        let pablo = Library::from_order(&order(&["x", "y", "z"]));
+        save_playlist_library(dir.path(), "pablo", &pablo).unwrap();
         save_volume(dir.path(), 40).unwrap();
 
-        assert_eq!(playlist_library(dir.path(), "alice"), Some(alice.clone()));
-        assert_eq!(playlist_library(dir.path(), "bob"), Some(bob));
+        assert_eq!(playlist_library(dir.path(), "nuria"), Some(nuria.clone()));
+        assert_eq!(playlist_library(dir.path(), "pablo"), Some(pablo));
         // The other settings stay.
         let reloaded = config_with(&vars, &[]);
         assert_eq!(reloaded.volume, Some(40));
         assert!(reloaded.client_id.is_some());
 
-        save_playlist_library(dir.path(), "bob", &Library::default()).unwrap();
-        assert_eq!(playlist_library(dir.path(), "bob"), None);
-        assert_eq!(playlist_library(dir.path(), "alice"), Some(alice));
+        save_playlist_library(dir.path(), "pablo", &Library::default()).unwrap();
+        assert_eq!(playlist_library(dir.path(), "pablo"), None);
+        assert_eq!(playlist_library(dir.path(), "nuria"), Some(nuria));
     }
 
     #[test]
@@ -439,17 +439,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join(SETTINGS_FILE),
-            r#"{"playlist_order": {"alice": ["b", "a"]}}"#,
+            r#"{"playlist_order": {"nuria": ["b", "a"]}}"#,
         )
         .unwrap();
-        let library = playlist_library(dir.path(), "alice").unwrap();
+        let library = playlist_library(dir.path(), "nuria").unwrap();
         assert_eq!(library.playlist_ids(), ["b", "a"]);
 
         // The save replaces it.
-        save_playlist_library(dir.path(), "alice", &library).unwrap();
+        save_playlist_library(dir.path(), "nuria", &library).unwrap();
         let saved = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
         assert!(!saved.contains("playlist_order"), "{saved}");
-        assert_eq!(playlist_library(dir.path(), "alice"), Some(library));
+        assert_eq!(playlist_library(dir.path(), "nuria"), Some(library));
     }
 
     #[test]
@@ -472,7 +472,7 @@ mod tests {
     }
 
     #[test]
-    fn environment_client_id_wins_over_settings() {
+    fn the_client_id_of_the_environment_wins_over_the_settings() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().to_str().unwrap();
         let mut config = config_with(&[("MELODIA_CONFIG_DIR", path)], &[]);
@@ -494,19 +494,19 @@ mod tests {
     }
 
     #[test]
-    fn demo_mode_from_flag_or_environment() {
+    fn the_demo_starts_from_a_flag_or_the_environment() {
         assert!(config_with(&[], &["melodia", "--demo"]).demo);
         assert!(config_with(&[("MELODIA_DEMO", "1")], &[]).demo);
         assert!(!config_with(&[("MELODIA_DEMO", "0")], &[]).demo);
     }
 
     #[test]
-    fn dynamic_port_redirect_uri_has_no_port() {
+    fn a_dynamic_port_gives_a_redirect_uri_without_a_port() {
         assert_eq!(redirect_uri_for_port(0), "http://127.0.0.1/callback");
     }
 
     #[test]
-    fn validates_client_ids() {
+    fn only_valid_client_ids_are_accepted() {
         assert!(is_valid_client_id("0123456789abcdef0123456789ABCDEF"));
         assert!(is_valid_client_id(" 0123456789abcdef0123456789abcdef\n"));
         assert!(!is_valid_client_id("0123456789abcdef"));

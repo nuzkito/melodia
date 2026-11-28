@@ -40,7 +40,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn challenge_matches_rfc7636_example() {
+    fn the_challenge_matches_the_example_of_rfc_7636() {
         let pkce = Pkce::from_verifier("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk");
         assert_eq!(
             pkce.challenge,
@@ -49,7 +49,7 @@ mod tests {
     }
 
     #[test]
-    fn generated_verifier_is_valid() {
+    fn a_generated_verifier_is_valid() {
         let pkce = Pkce::generate();
         // RFC 7636: 43..=128 characters from the unreserved set.
         assert!((43..=128).contains(&pkce.verifier.len()));

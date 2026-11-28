@@ -67,7 +67,7 @@ mod tests {
     }
 
     #[test]
-    fn waits_double_with_each_429_in_a_row() {
+    fn the_wait_doubles_with_each_429_in_a_row() {
         let now = Instant::now();
         let mut limit = RateLimit::default();
         let waits: Vec<_> = (0..8).map(|_| limit.on_limited(None, now)).collect();
@@ -122,7 +122,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_retry_after_in_seconds() {
+    fn retry_after_is_read_in_seconds() {
         assert_eq!(parse_retry_after(" 7 "), Some(secs(7)));
         assert_eq!(parse_retry_after("Wed, 21 Oct 2026 07:28:00 GMT"), None);
     }

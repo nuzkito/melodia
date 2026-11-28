@@ -233,3 +233,66 @@ pub fn take_request(ctx: &Context, key: Id) -> Option<(String, String)> {
     ctx.data_mut(|d| d.remove_temp::<Request>(key))
         .map(|Request { id, name }| (id, name))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn album(id: &str, name: &str) -> Album {
+        Album {
+            id: id.into(),
+            name: name.into(),
+            year: Some(1991),
+            tracks: vec![],
+        }
+    }
+
+    fn shown(panel: &DetailPanel<Album>) -> &Opened<Album> {
+        panel.open.as_ref().expect("the panel is open")
+    }
+
+    #[test]
+    fn a_loaded_item_takes_its_own_name_and_the_same_data_again_does_not_animate() {
+        let mut panel = DetailPanel::<Album>::default();
+        panel.open("innuendo".into(), "Innuendo (2011 Remaster)".into(), 1.0);
+        panel.on_loaded(album("innuendo", "Innuendo"), 2.0);
+        assert_eq!(panel.open_id(), Some(("innuendo", "Innuendo")));
+        assert_eq!(shown(&panel).arrived_at, 2.0);
+        panel.on_loaded(album("innuendo", "Innuendo"), 3.0);
+        assert_eq!(shown(&panel).arrived_at, 2.0);
+    }
+
+    #[test]
+    fn a_failed_load_keeps_the_data_from_the_cache() {
+        let mut panel = DetailPanel::<Album>::default();
+        panel.on_loaded(album("innuendo", "Innuendo"), 1.0);
+        panel.open("innuendo".into(), "Innuendo".into(), 2.0);
+        panel.on_failed("innuendo", "no connection".into());
+        assert_eq!(shown(&panel).error, None);
+        assert!(shown(&panel).item.is_some());
+    }
+
+    #[test]
+    fn an_item_for_a_different_panel_goes_only_to_the_cache() {
+        let mut panel = DetailPanel::<Album>::default();
+        panel.open("jazz".into(), "Jazz".into(), 1.0);
+        panel.on_loaded(album("innuendo", "Innuendo"), 2.0);
+        panel.on_failed("innuendo", "no connection".into());
+        assert_eq!(panel.open_id(), Some(("jazz", "Jazz")));
+        assert_eq!(shown(&panel).item, None);
+        assert_eq!(shown(&panel).error, None);
+        panel.open("innuendo".into(), "Innuendo".into(), 3.0);
+        assert!(shown(&panel).item.is_some());
+    }
+
+    #[test]
+    fn a_closed_item_stays_until_the_panel_fades_out() {
+        let mut panel = DetailPanel::<Album>::default();
+        panel.open("jazz".into(), "Jazz".into(), 1.0);
+        panel.close();
+        assert!(!panel.is_open());
+        assert_eq!(panel.closing.as_ref().map(|c| c.id.as_str()), Some("jazz"));
+        panel.open("innuendo".into(), "Innuendo".into(), 2.0);
+        assert!(panel.closing.is_none());
+    }
+}

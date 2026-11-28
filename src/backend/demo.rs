@@ -1109,7 +1109,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn catalog_is_consistent() {
+    fn the_catalog_is_consistent() {
         let catalog = catalog();
         assert_eq!(catalog.len(), CATALOG.len());
         let uris: HashSet<_> = catalog.iter().map(|t| t.uri.as_str()).collect();

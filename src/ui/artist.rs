@@ -399,3 +399,33 @@ pub fn card_row(
         menu_at,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Release;
+
+    fn artist(kinds: &[ReleaseKind]) -> Artist {
+        let releases = kinds
+            .iter()
+            .enumerate()
+            .map(|(i, &kind)| Release {
+                id: format!("release-{i}"),
+                name: format!("Release {i}"),
+                kind,
+                release_date: "1975".into(),
+                total_tracks: 12,
+                cover: None,
+            })
+            .collect();
+        Artist::new("queen".into(), "Queen".into(), releases)
+    }
+
+    #[test]
+    fn the_count_line_leaves_out_a_kind_of_release_that_the_artist_does_not_have() {
+        use ReleaseKind::{Album, Single};
+        assert_eq!(count_line(&artist(&[Album])), "1 album");
+        assert_eq!(count_line(&artist(&[Single, Single])), "2 singles");
+        assert_eq!(count_line(&artist(&[])), "");
+    }
+}

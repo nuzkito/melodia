@@ -97,3 +97,26 @@ fn playlist_not_usable(name: &str) -> String {
 pub async fn run_live(config: AppConfig, commands: CommandReceiver, sink: EventSink) {
     live::run(config, commands, sink).await;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_queue_notices_tell_the_size_of_the_queue() {
+        assert_eq!(
+            playlist_partly_queued("Road trip", 40, 130),
+            "Only 40 of the 130 songs in “Road trip” fit: the queue holds 100."
+        );
+        assert_eq!(queue_full(), "The queue is full: it holds 100 songs.");
+    }
+
+    #[test]
+    fn the_playlist_notices_name_the_playlist() {
+        assert_eq!(
+            nothing_to_queue("Canciones de Nuria"),
+            "“Canciones de Nuria” has no songs to play"
+        );
+        assert!(playlist_not_usable("Canciones de Pablo").contains("“Canciones de Pablo”"));
+    }
+}

@@ -48,6 +48,16 @@ USER dev
 CMD ["cargo", "nextest", "run", "--locked", "--all-targets"]
 
 # ---------------------------------------------------------------------------
+# coverage: dev, plus cargo-llvm-cov.
+# ---------------------------------------------------------------------------
+FROM dev AS coverage
+USER root
+ARG LLVM_COV_VERSION=0.9.1
+RUN rustup component add llvm-tools-preview \
+ && cargo install --locked --version "${LLVM_COV_VERSION}" --root /usr/local cargo-llvm-cov
+USER dev
+
+# ---------------------------------------------------------------------------
 # windows: cross-compilation to x86_64-pc-windows-gnu with MinGW-w64, and the build of the
 # installer with NSIS.
 # ---------------------------------------------------------------------------

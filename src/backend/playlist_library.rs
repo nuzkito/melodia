@@ -145,15 +145,15 @@ mod tests {
     fn the_library_survives_a_restart_and_follows_the_playlists() {
         let dir = tempfile::tempdir().unwrap();
         let mut library = PlaylistLibrary::new(Some(dir.path().to_owned()));
-        let listed = library.arrange("alice", playlists(&["a", "b", "c"]));
+        let listed = library.arrange("nuria", playlists(&["a", "b", "c"]));
         assert_eq!(ids(&listed), ["a", "b", "c"], "Spotify's at first");
         assert_eq!(
-            config::playlist_library(dir.path(), "alice"),
+            config::playlist_library(dir.path(), "nuria"),
             None,
             "nothing saved until arranged"
         );
         // Until then, the library follows Spotify's order.
-        let listed = library.arrange("alice", playlists(&["c", "a", "b"]));
+        let listed = library.arrange("nuria", playlists(&["c", "a", "b"]));
         assert_eq!(ids(&listed), ["c", "a", "b"]);
 
         assert!(library.apply(&LibraryEdit::CreateFolder {
@@ -172,21 +172,21 @@ mod tests {
 
         // The next time the app opens, with a new playlist and a deleted playlist.
         let mut library = PlaylistLibrary::new(Some(dir.path().to_owned()));
-        let listed = library.arrange("alice", playlists(&["new", "a", "b"]));
+        let listed = library.arrange("nuria", playlists(&["new", "a", "b"]));
         assert_eq!(ids(&listed), ["new", "b", "a"]);
-        let saved = config::playlist_library(dir.path(), "alice").unwrap();
+        let saved = config::playlist_library(dir.path(), "nuria").unwrap();
         assert_eq!(saved.playlist_ids(), ["new", "b", "a"]);
         assert!(matches!(&saved.items()[1], LibraryItem::Folder(f) if f.name == "Festivals"));
 
         // A different account has its own library.
-        let listed = library.arrange("bob", playlists(&["x", "y"]));
+        let listed = library.arrange("pablo", playlists(&["x", "y"]));
         assert_eq!(ids(&listed), ["x", "y"]);
         assert!(library.apply(&to_top("y")));
         library.save();
-        let listed = library.arrange("alice", playlists(&["b", "a"]));
+        let listed = library.arrange("nuria", playlists(&["b", "a"]));
         assert_eq!(ids(&listed), ["b", "a"]);
         assert_eq!(
-            config::playlist_library(dir.path(), "bob").map(|l| l.playlist_ids()),
+            config::playlist_library(dir.path(), "pablo").map(|l| l.playlist_ids()),
             Some(vec!["y".to_owned(), "x".to_owned()])
         );
     }

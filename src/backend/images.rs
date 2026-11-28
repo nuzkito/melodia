@@ -147,7 +147,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hsl_roundtrip() {
+    fn hsl_and_rgb_convert_back_and_forth() {
         for rgb in [[255, 0, 0], [12, 200, 90], [30, 60, 240], [128, 128, 128]] {
             let (h, s, l) = rgb_to_hsl(rgb);
             let back = hsl_to_rgb(h, s, l);
@@ -158,7 +158,7 @@ mod tests {
     }
 
     #[test]
-    fn accent_follows_the_dominant_hue() {
+    fn the_accent_follows_the_dominant_hue() {
         // Mostly blue with a small red corner.
         let image = RgbaImage::from_fn(64, 64, |x, y| {
             if x < 8 && y < 8 {
@@ -174,13 +174,13 @@ mod tests {
     }
 
     #[test]
-    fn gray_images_get_a_neutral_accent() {
+    fn a_gray_image_gets_a_neutral_accent() {
         let image = RgbaImage::from_pixel(16, 16, image::Rgba([90, 90, 90, 255]));
         assert_eq!(accent_color(&image), Some(NEUTRAL_ACCENT));
     }
 
     #[test]
-    fn decodes_and_downscales_png() {
+    fn a_png_is_decoded_and_made_smaller() {
         let image = RgbaImage::from_pixel(400, 200, image::Rgba([10, 200, 120, 255]));
         let mut png = Vec::new();
         image
@@ -198,7 +198,7 @@ mod tests {
     }
 
     #[test]
-    fn invalid_data_is_an_error() {
+    fn data_that_is_not_an_image_is_an_error() {
         assert!(decode_image(b"not an image", 64).is_err());
     }
 }

@@ -246,12 +246,118 @@ pub fn parse_page_message(body: &str) -> Result<FromPage, serde_json::Error> {
     serde_json::from_str(body)
 }
 
+// Only the WebView2 of Windows uses the functions below. They have no Windows types, so that the
+// tests on Linux can check them. On Linux, they compile only for the unit tests. Dead code gets a
+// second coverage record. llvm-cov reports this record as mismatched data.
+
+/// What the custom protocol of the page answers for `path`: the HTTP status, the content type and
+/// the body. Only the page itself exists.
+#[cfg(any(windows, test))]
+fn page_resource(path: &str) -> (u16, &'static str, &'static str) {
+    match path {
+        "/" | "/index.html" => (200, "text/html; charset=utf-8", PLAYER_PAGE),
+        _ => (404, "text/plain; charset=utf-8", "Not found"),
+    }
+}
+
+/// Gives a message that the page at `url` posted to the backend. Only the app's page can talk to
+/// Melodia, not the iframes of the SDK.
+#[cfg(any(windows, test))]
+fn forward_page_message(
+    events: &PlayerEvents,
+    ready_to_close: &std::sync::atomic::AtomicBool,
+    generation: u64,
+    url: &str,
+    body: &str,
+) {
+    if !is_page_url(url) {
+        return;
+    }
+    match parse_page_message(body) {
+        Ok(message) => {
+            if message == FromPage::ReadyToClose {
+                ready_to_close.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            let _ = events.send((generation, PlayerEvent::Message(message)));
+        }
+        Err(error) => log::warn!("[web player] Unexpected message ({error}): {body}"),
+    }
+}
+
+/// Tells the backend that the page could not open.
+#[cfg(any(windows, test))]
+fn report_open_failure(events: &PlayerEvents, generation: u64, message: String) {
+    let error = FromPage::Error {
+        kind: "webview".into(),
+        message,
+    };
+    let _ = events.send((generation, PlayerEvent::Message(error)));
+    let _ = events.send((generation, PlayerEvent::Closed));
+}
+
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use super::*;
 
+    const PAGE: &str = "https://melodia.localhost/";
+
     #[test]
-    fn page_messages_use_the_page_format() {
+    fn the_custom_protocol_serves_only_the_player_page() {
+        assert_eq!(page_resource("/").2, PLAYER_PAGE);
+        assert_eq!(page_resource("/index.html").0, 200);
+        assert_eq!(page_resource("/sdk.js").0, 404);
+    }
+
+    #[test]
+    fn only_the_messages_of_the_app_s_page_reach_the_backend() {
+        let (events, mut received) = mpsc::unbounded_channel();
+        let ready = AtomicBool::new(false);
+        let message = r#"{"type":"ready","device_id":"abc"}"#;
+        forward_page_message(&events, &ready, 7, "https://sdk.scdn.co/embedded/", message);
+        forward_page_message(&events, &ready, 7, PAGE, "not json");
+        forward_page_message(&events, &ready, 7, PAGE, message);
+        let ready_event = FromPage::Ready {
+            device_id: "abc".into(),
+        };
+        assert_eq!(
+            received.try_recv().ok(),
+            Some((7, PlayerEvent::Message(ready_event)))
+        );
+        assert!(received.try_recv().is_err());
+        assert!(!ready.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn ready_to_close_from_the_page_lets_the_window_close() {
+        let (events, mut received) = mpsc::unbounded_channel();
+        let ready = AtomicBool::new(false);
+        forward_page_message(&events, &ready, 1, PAGE, r#"{"type":"ready_to_close"}"#);
+        assert!(ready.load(Ordering::SeqCst));
+        assert_eq!(
+            received.try_recv().ok(),
+            Some((1, PlayerEvent::Message(FromPage::ReadyToClose)))
+        );
+    }
+
+    #[test]
+    fn a_page_that_cannot_open_reports_a_webview_error_and_closes() {
+        let (events, mut received) = mpsc::unbounded_channel();
+        report_open_failure(&events, 3, "no runtime".into());
+        let error = FromPage::Error {
+            kind: "webview".into(),
+            message: "no runtime".into(),
+        };
+        assert_eq!(
+            received.try_recv().ok(),
+            Some((3, PlayerEvent::Message(error)))
+        );
+        assert_eq!(received.try_recv().ok(), Some((3, PlayerEvent::Closed)));
+    }
+
+    #[test]
+    fn the_page_messages_use_the_format_of_the_page() {
         let ready = parse_page_message(r#"{"type":"ready","device_id":"abc"}"#).unwrap();
         assert_eq!(
             ready,
@@ -337,7 +443,7 @@ mod tests {
     }
 
     #[test]
-    fn page_controls_call_the_page_and_are_read_back() {
+    fn the_page_controls_call_the_page_and_are_read_back() {
         assert_eq!(
             PageControl::Pause.script(),
             r#"window.melodia.control("pause")"#
@@ -381,7 +487,7 @@ mod tests {
     }
 
     #[test]
-    fn page_sends_every_message_the_app_understands() {
+    fn the_page_sends_each_message_that_the_app_understands() {
         for needle in [
             "name: \"Melodia\",",
             "type: \"need_token\"",

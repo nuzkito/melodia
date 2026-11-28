@@ -7,17 +7,24 @@ distributed files. Back to [AGENTS.md](../AGENTS.md).
 
 | What | Where | How |
 | --- | --- | --- |
-| Pure logic | `#[cfg(test)] mod tests` in the same file | Compact helpers. In `model.rs` the queue is `"ab\|c\|de"` (previous\|current\|next) |
+| Pure logic | `#[cfg(test)] mod tests` in the same file | Compact helpers. A track comes from `test_data::track(id, name)`, with only the fields that the test needs changed. In `model.rs` the queue is `"ab\|c\|de"` (previous\|current\|next) |
 | Spotify client | `tests/spotify_api.rs` | `wiremock` checks the method, path, parameters and body of each request |
-| Real backend | `tests/backend_live.rs` | `wiremock` replaces Spotify. `config(&server, dir)` and `save_session` set up the session. `Timings` at 0.2× (`timings()`). Wait for a timer with `timings().tick * 6 / 5` or `after_follow_ups()`. `Backend::wait_for(predicate)` keeps all events, because their order is not fixed. Use `#[tokio::test(flavor = "multi_thread", worker_threads = 2)]` |
-| Demo backend | `tests/backend_demo.rs` | `demo::run` with `Timings` at 0.1×. To check that a command changed nothing, send `RefreshDevices` and wait for `Event::Devices`. Do not use a sleep |
-| Login | `tests/oauth_flow.rs` | The full flow with a simulated browser |
-| Interface | `tests/ui.rs` | `egui_kittest` with the real `MusicApp` (1120×900) and no backend. The test sends `Event`s (`fixture.send`) and checks the `Command`s (`fixture.commands()`). It finds elements by label (`click`, `has`, `count`, `center_of`) and drags with mouse events (`drag`, `drop_at`). Start points: `Fixture::logged_in()`, `queue_fixture()`, `with_playlists(…)`, `open_favorites(…)` |
+| Real backend | `tests/backend_live/` | One module for each subsystem. `fixture.rs` and `data.rs` have the helpers, and `prelude.rs` imports all of them. `wiremock` replaces Spotify. `config(&server, dir)` and `save_session` set up the session. `Timings` at 0.2× (`timings()`). `Backend::wait_for(predicate)` keeps all events, because their order is not fixed. `wait_for_event!(backend, Event::Album(album) => album)` waits for an event and returns its content. To check that a timer sent nothing, use `let_timers_pass(after_follow_ups())`. Do not use a sleep for anything else. Use `#[tokio::test(flavor = "multi_thread", worker_threads = 2)]` |
+| Demo backend | `tests/backend_demo.rs` | `demo::run` with `Timings` at 0.1×. `logged_in()` starts a demo after the login, and `wait_for_event!` works as in the live tests. To check that a command changed nothing, send `RefreshDevices` and wait for `Event::Devices`. Do not use a sleep |
+| Login | `tests/oauth_flow.rs` | The full flow with a simulated browser. The live backend tests also do a login (`redirect_port = 0`) |
+| Interface | `tests/ui/` | One module for each area of the interface, with `fixture.rs`, `data.rs` and `prelude.rs` as in the live tests. `egui_kittest` with the real `MusicApp` (1120×900) and no backend. The test sends `Event`s (`fixture.send`) and checks the `Command`s (`fixture.commands()`). It finds elements by label (`click`, `has`, `count`, `center_of`) and drags with mouse events (`drag`, `drop_at`). A drop at `fixture.after(label)` goes after the row, and at `fixture.before(label)` before it. Each frame is 0.25 s of app time: `run_seconds(s)` and `pass_seconds(s)` run the frames of `s` seconds. Start points: `Fixture::logged_in()`, `queue_fixture()`, `with_playlists(…)`, `open_favorites(…)` |
 | Full app | `docker/smoke-test.sh` | Demo mode in Xvfb, with clicks at fixed coordinates of the 1120×720 window. Three parts run at the same time (see [The smoke test](#the-smoke-test)) |
 
 - Test names are English sentences that describe the behavior, such as
   `queue_tracks_can_be_reordered_by_dragging`. Test data uses real songs (Queen…) and Spanish names
   (Nuria, Pablo).
+- A test checks one behavior at the level where it shows. Do not repeat a check of a lower level:
+  a unit test checks the parsing and the edge cases, and an integration test checks that the code
+  uses the unit.
+- To find the code that no test runs, use the `coverage` service ([commands.md](commands.md)).
+- The Windows code (`webplayer/embedded.rs`, parts of `main.rs`) has no tests, because the
+  containers cannot run Windows tests. Thus keep its logic in functions without Windows types, in
+  files that the Linux tests check (for example `page_resource` in `webplayer/mod.rs`).
 - If you change the layout, update the coordinates in `smoke-test.sh`. Then check
   `dist/screenshots/`.
 - The smoke test also opens the app with a local server that reports version 99.0.0. That makes the

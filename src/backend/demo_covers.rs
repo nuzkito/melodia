@@ -575,7 +575,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn covers_are_deterministic_and_colorful() {
+    fn the_covers_are_always_the_same_and_colorful() {
         let a = render_cover("tides", 64);
         assert_eq!(a, render_cover("tides", 64));
         assert_ne!(a, render_cover("roots", 64));

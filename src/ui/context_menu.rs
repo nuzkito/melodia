@@ -336,3 +336,17 @@ impl ContextMenu {
         None
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_item_without_an_id_has_no_link_to_share() {
+        let album = Target::Album {
+            id: String::new(),
+            name: "Innuendo".into(),
+        };
+        assert_eq!(album.link(), None);
+    }
+}

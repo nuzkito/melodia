@@ -766,3 +766,24 @@ pub fn empty_state(
     a11y_label(ui, title_rect, id.with("title"), title);
     bottom
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_explicit_title_leaves_room_for_the_badge() {
+        assert_eq!(explicit_room(true), EXPLICIT_BADGE + EXPLICIT_BADGE_GAP);
+        assert_eq!(explicit_room(false), 0.0);
+    }
+
+    #[test]
+    fn the_rows_start_under_the_title_and_go_past_its_sides() {
+        let rect = Rect::from_min_max(pos2(100.0, 50.0), pos2(400.0, 600.0));
+        let title = Rect::from_min_max(pos2(100.0, 50.0), pos2(400.0, 90.0));
+        assert_eq!(
+            list_rows(rect, title),
+            Rect::from_min_max(pos2(92.0, 96.0), pos2(408.0, 600.0))
+        );
+    }
+}

@@ -289,7 +289,7 @@ mod tests {
     }
 
     #[test]
-    fn session_keeps_previous_refresh_token_when_missing() {
+    fn a_session_keeps_its_refresh_token_when_the_answer_has_none() {
         let session =
             Session::from_token_response(token_response(None), Some("old"), 1_000).unwrap();
         assert_eq!(session.refresh_token, "old");
@@ -322,7 +322,7 @@ mod tests {
     }
 
     #[test]
-    fn debug_output_hides_tokens() {
+    fn the_debug_text_hides_the_tokens() {
         let session =
             Session::from_token_response(token_response(Some("secret")), None, 0).unwrap();
         let debug = format!("{session:?}");
@@ -331,7 +331,7 @@ mod tests {
     }
 
     #[test]
-    fn store_roundtrip_and_clear() {
+    fn a_saved_session_is_read_back_and_can_be_deleted() {
         let dir = tempfile::tempdir().unwrap();
         let store = SessionStore::new(dir.path().join("nested").join("session.json"));
         assert!(store.load().is_none());
@@ -370,7 +370,7 @@ mod tests {
     }
 
     #[test]
-    fn corrupted_session_file_is_ignored() {
+    fn a_corrupted_session_file_is_ignored() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("session.json");
         std::fs::write(&path, b"{not json").unwrap();

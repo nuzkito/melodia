@@ -158,7 +158,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn maps_player_errors_by_reason() {
+    fn player_errors_are_classified_by_their_reason() {
         let body = r#"{"error":{"status":404,"message":"Player command failed: No active device found","reason":"NO_ACTIVE_DEVICE"}}"#;
         assert_eq!(ApiError::from_response(404, body), ApiError::NoActiveDevice);
 
@@ -170,7 +170,7 @@ mod tests {
     }
 
     #[test]
-    fn detects_accounts_missing_from_the_dashboard() {
+    fn an_account_missing_from_the_dashboard_is_found() {
         let body = r#"{"error":{"status":403,"message":"Check settings on developer.spotify.com/dashboard, the user may not be registered."}}"#;
         let error = ApiError::from_response(403, body);
         assert_eq!(error, ApiError::UserNotRegistered);
@@ -179,7 +179,7 @@ mod tests {
     }
 
     #[test]
-    fn keeps_unknown_errors_with_their_message() {
+    fn unknown_errors_keep_their_message() {
         let body = r#"{"error":{"status":403,"message":"Player command failed: Restriction violated","reason":"UNKNOWN"}}"#;
         let error = ApiError::from_response(403, body);
         assert_eq!(
@@ -197,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn not_found_errors_show_spotify_s_reason() {
+    fn a_not_found_error_shows_spotify_s_reason() {
         let body = r#"{"error":{"status":404,"message":"Invalid playlist Id"}}"#;
         assert_eq!(
             ApiError::from_response(404, body).user_message(),
@@ -224,7 +224,7 @@ mod tests {
     }
 
     #[test]
-    fn handles_non_json_bodies() {
+    fn bodies_that_are_not_json_are_classified_by_their_status() {
         let error = ApiError::from_response(502, "<html>Bad gateway</html>");
         assert!(matches!(error, ApiError::Status { status: 502, .. }));
         assert!(error.user_message().contains("isn't responding"));

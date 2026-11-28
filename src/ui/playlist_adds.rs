@@ -397,3 +397,22 @@ fn contents(ui: &mut Ui, message: &str, buttons: &[Button], accent: Color32) -> 
     }
     clicked
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_songs_added_from_here_count_until_the_next_read_of_the_playlist() {
+        let mut adds = PlaylistAdds::default();
+        let uri = "spotify:track:4u7EnebtmKWzUH433cf5Qv";
+        adds.on_added("nuria", uri);
+        assert!(adds.was_added("nuria", uri));
+        assert!(!adds.was_added("pablo", uri));
+        adds.on_removed("nuria", uri);
+        assert!(!adds.was_added("nuria", uri));
+        adds.on_added("nuria", uri);
+        adds.on_read("nuria");
+        assert!(!adds.was_added("nuria", uri));
+    }
+}

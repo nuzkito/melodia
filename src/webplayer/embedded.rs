@@ -28,7 +28,8 @@ use wry::{
 };
 
 use super::{
-    FromPage, HostRequest, PLAYER_PAGE, PlayerEvent, PlayerEvents, is_page_url, page_query,
+    FromPage, HostRequest, PlayerEvent, PlayerEvents, forward_page_message, is_page_url,
+    page_query, page_resource, report_open_failure,
 };
 
 /// A custom protocol serves the page. On Windows, `melodia://localhost/` becomes
@@ -199,7 +200,14 @@ impl EmbeddedPlayer {
                 NewWindowResponse::Deny
             })
             .with_ipc_handler(move |request| {
-                forward_page_message(&ipc_events, &ready_to_close, generation, request);
+                let url = request.uri().to_string();
+                forward_page_message(
+                    &ipc_events,
+                    &ready_to_close,
+                    generation,
+                    &url,
+                    request.body(),
+                );
             })
             .with_devtools(self.debug)
             // Never take the keyboard from the app.
@@ -385,51 +393,10 @@ fn to_wide_nul(text: &str) -> Vec<u16> {
 }
 
 fn serve_page(_: WebViewId<'_>, request: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
-    let (status, content_type, body) = match request.uri().path() {
-        "/" | "/index.html" => (StatusCode::OK, "text/html; charset=utf-8", PLAYER_PAGE),
-        _ => (
-            StatusCode::NOT_FOUND,
-            "text/plain; charset=utf-8",
-            "Not found",
-        ),
-    };
+    let (status, content_type, body) = page_resource(request.uri().path());
     Response::builder()
-        .status(status)
+        .status(StatusCode::from_u16(status).unwrap_or(StatusCode::NOT_FOUND))
         .header(header::CONTENT_TYPE, content_type)
         .body(Cow::Borrowed(body.as_bytes()))
         .unwrap_or_else(|_| Response::new(Cow::Borrowed(&[][..])))
-}
-
-/// Gives the messages of the page to the backend. Only the app's page can talk to Melodia, not the
-/// iframes of the SDK.
-fn forward_page_message(
-    events: &PlayerEvents,
-    ready_to_close: &AtomicBool,
-    generation: u64,
-    request: Request<String>,
-) {
-    if !is_page_url(&request.uri().to_string()) {
-        return;
-    }
-    match super::parse_page_message(request.body()) {
-        Ok(message) => {
-            if message == FromPage::ReadyToClose {
-                ready_to_close.store(true, Ordering::SeqCst);
-            }
-            let _ = events.send((generation, PlayerEvent::Message(message)));
-        }
-        Err(error) => log::warn!(
-            "[web player] Unexpected message ({error}): {}",
-            request.body()
-        ),
-    }
-}
-
-fn report_open_failure(events: &PlayerEvents, generation: u64, message: String) {
-    let error = FromPage::Error {
-        kind: "webview".into(),
-        message,
-    };
-    let _ = events.send((generation, PlayerEvent::Message(error)));
-    let _ = events.send((generation, PlayerEvent::Closed));
 }

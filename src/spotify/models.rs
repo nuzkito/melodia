@@ -559,7 +559,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_tracks_with_artists_album_and_covers() {
+    fn a_track_is_read_with_its_artists_album_and_covers() {
         let value = json!({
             "type": "track",
             "uri": "spotify:track:1",
@@ -687,7 +687,48 @@ mod tests {
     }
 
     #[test]
-    fn skips_unknown_and_malformed_items() {
+    fn a_search_answer_skips_the_items_that_it_cannot_read() {
+        let raw = json!({
+            "tracks": {
+                "items": [
+                    { "type": "track", "uri": "spotify:track:1", "name": "Under Pressure" },
+                    null
+                ],
+                "total": 42
+            },
+            "albums": { "items": [
+                {
+                    "id": "opera",
+                    "name": "A Night at the Opera",
+                    "album_type": "album",
+                    "release_date": "1975-11-21",
+                    "total_tracks": 12,
+                    "artists": [{ "id": "queen", "name": "Queen" }],
+                    "images": [image("opera", Some(300))]
+                },
+                null
+            ] },
+            "artists": { "items": [
+                { "id": "queen", "name": "Queen", "images": [image("queen", Some(300))] },
+                { "name": "Without an ID" }
+            ] }
+        });
+        let page = parse_search("queen", 10, raw);
+        assert_eq!(
+            (page.query.as_str(), page.offset, page.total),
+            ("queen", 10, 42)
+        );
+        assert_eq!(page.tracks.len(), 1);
+        assert_eq!(page.albums.len(), 1);
+        assert_eq!(page.albums[0].release.id, "opera");
+        assert_eq!(page.albums[0].subtitle(), "Album · Queen");
+        assert_eq!(page.artists.len(), 1);
+        assert_eq!(page.artists[0].cover.as_deref(), Some("queen"));
+        assert!(parse_search("queen", 0, Value::Null).tracks.is_empty());
+    }
+
+    #[test]
+    fn unknown_and_malformed_items_are_skipped() {
         let tracks = parse_items(vec![
             json!(null),
             json!({ "type": "ad", "uri": "x", "name": "Ad" }),
@@ -702,7 +743,7 @@ mod tests {
     }
 
     #[test]
-    fn picks_covers_with_unknown_sizes() {
+    fn covers_with_unknown_sizes_are_used() {
         let images: Vec<ApiImage> =
             serde_json::from_value(json!([image("a", None), image("b", Some(64))])).unwrap();
         assert_eq!(pick_covers(&images), (Some("a".into()), Some("a".into())));
@@ -710,7 +751,7 @@ mod tests {
     }
 
     #[test]
-    fn devices_without_id_are_ignored() {
+    fn devices_without_an_id_are_ignored() {
         let devices: ApiDevices = serde_json::from_value(json!({
             "devices": [
                 { "id": "abc", "name": "PC", "type": "Computer", "is_active": true },
@@ -729,14 +770,14 @@ mod tests {
     }
 
     #[test]
-    fn user_without_display_name_falls_back_to_id() {
+    fn a_user_without_a_display_name_shows_the_id() {
         let user: ApiUser =
-            serde_json::from_value(json!({ "id": "nuzkito", "display_name": null })).unwrap();
-        assert_eq!(user.into_profile().display_name, "nuzkito");
+            serde_json::from_value(json!({ "id": "pablo", "display_name": null })).unwrap();
+        assert_eq!(user.into_profile().display_name, "pablo");
     }
 
     #[test]
-    fn play_request_serializes_uris_and_offset() {
+    fn a_play_request_has_the_uris_and_the_offset() {
         let mut request = PlayRequest {
             uris: vec!["spotify:track:1".into(), "spotify:track:2".into()],
             offset: PlayOffset { position: 1 },
@@ -754,13 +795,13 @@ mod tests {
     }
 
     #[test]
-    fn parses_playlists_old_and_new() {
+    fn playlists_are_read_in_the_old_and_the_new_format() {
         let page: ApiPlaylistPage = serde_json::from_value(json!({
             "total": 3,
             "items": [
                 {
                     "id": "p1", "name": "Mine", "collaborative": false,
-                    "owner": { "id": "alice", "display_name": "Alice" },
+                    "owner": { "id": "nuria", "display_name": "Nuria" },
                     "images": [image("big", Some(640)), image("small", Some(300))],
                     "items": { "href": "…", "total": 12 },
                     "snapshot_id": "v7"
@@ -779,7 +820,7 @@ mod tests {
             .items
             .into_iter()
             .filter_map(|value| serde_json::from_value::<ApiPlaylist>(value).ok())
-            .map(|playlist| playlist.into_playlist("alice"))
+            .map(|playlist| playlist.into_playlist("nuria"))
             .collect();
         assert_eq!(playlists.len(), 2);
         assert_eq!(playlists[0].total, 12);
