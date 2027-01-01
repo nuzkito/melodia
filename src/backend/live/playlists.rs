@@ -61,14 +61,12 @@ pub(super) enum PlaylistJob {
         edit: PlaylistEdit,
         result: Result<(), EditError>,
     },
-    /// The result in Spotify of a change to «Liked Songs».
     Liked {
         change: LikedChange,
         result: Result<(), ApiError>,
     },
 }
 
-/// Why an edit of a playlist failed.
 #[derive(Debug)]
 pub(super) enum EditError {
     Api(ApiError),
@@ -393,61 +391,26 @@ impl LiveBackend {
     }
 
     pub(super) async fn finish_playlist_job(&mut self, job: PlaylistJob) {
-        if self.api.is_none() {
-            return; // logged out meanwhile
+        let logged_out_meanwhile = self.api.is_none();
+        if logged_out_meanwhile {
+            return;
         }
         match job {
             PlaylistJob::AlbumForPlaylist {
                 playlist,
                 name,
-                result: Ok((tracks, found)),
-            } => self.sink.send(Event::FoundAlbumInPlaylist {
-                playlist,
-                name,
-                tracks,
-                found,
-            }),
-            PlaylistJob::AlbumForPlaylist {
-                playlist,
-                name,
-                result: Err(error),
-            } => {
-                log::warn!(
-                    "Could not read the album «{name}» to add it to «{}»: {error}",
-                    playlist.name
-                );
-                self.report(error);
-            }
+                result,
+            } => self.finish_album_search(playlist, name, result),
             PlaylistJob::Created {
                 name,
                 folder,
                 result: Ok(playlist),
-            } => {
-                if let Some(folder) = folder
-                    && util::lock(&self.playlist_order).place_new(&playlist.id, &folder)
-                {
-                    let order = self.playlist_order.clone();
-                    tokio::task::spawn_blocking(move || util::lock(&order).save());
-                }
-                self.sink.send(Event::PlaylistCreated {
-                    name,
-                    id: Some(playlist.id.clone()),
-                });
-                util::lock(&self.expected).created.push(playlist);
-                self.load_playlists();
-            }
+            } => self.on_playlist_created(name, folder, playlist),
             PlaylistJob::Created {
                 name,
                 result: Err(error),
                 ..
-            } => {
-                log::warn!("Could not create the playlist «{name}»: {error}");
-                self.sink.toast(
-                    ToastKind::Error,
-                    format!("Could not create “{name}”. {}", error.user_message()),
-                );
-                self.sink.send(Event::PlaylistCreated { name, id: None });
-            }
+            } => self.on_playlist_not_created(name, &error),
             PlaylistJob::Renamed {
                 playlist,
                 name,
@@ -460,34 +423,13 @@ impl LiveBackend {
                 playlist,
                 name,
                 result: Err(error),
-            } => {
-                log::warn!(
-                    "Could not rename the playlist «{}» to «{name}»: {error}",
-                    playlist.name
-                );
-                let message = match &error {
-                    // A collaborative playlist of a different user.
-                    ApiError::Status { status: 403, .. } => {
-                        format!("Only the creator of “{}” can rename it.", playlist.name)
-                    }
-                    error => format!(
-                        "Could not rename “{}”. {}",
-                        playlist.name,
-                        error.user_message()
-                    ),
-                };
-                self.sink.toast(ToastKind::Error, message);
-                // The UI already showed the new name: go back to Spotify's name.
-                util::lock(&self.expected).names.remove(&playlist.id);
-                self.load_playlists();
-            }
+            } => self.on_playlist_not_renamed(&playlist, &name, &error),
             PlaylistJob::Edited {
                 playlist,
                 edit,
                 result: Ok(()),
             } => {
-                // The new count (and possibly cover) of the list. Spotify can show the old count
-                // for some time, so the backend keeps this count.
+                // Spotify can show the old count for some time, so the backend keeps this count.
                 let total = edit.total_after(playlist.total);
                 util::lock(&self.expected).totals.insert(playlist.id, total);
                 self.load_playlists();
@@ -496,33 +438,7 @@ impl LiveBackend {
                 playlist,
                 edit,
                 result: Err(error),
-            } => {
-                match error {
-                    EditError::Api(error) => self.report_playlist_error(error, &playlist),
-                    EditError::Plan(PlanError::LocalFile) => self.sink.toast(
-                        ToastKind::Error,
-                        if matches!(
-                            edit,
-                            PlaylistEdit::Insert { .. } | PlaylistEdit::Append { .. }
-                        ) {
-                            "Local files can't be added to a playlist from here."
-                        } else {
-                            "Spotify doesn't let you remove just one copy of a repeated local file from here."
-                        },
-                    ),
-                    EditError::Plan(PlanError::Stale) => self.sink.toast(
-                        ToastKind::Error,
-                        format!(
-                            "“{}” has changed in Spotify: check the playlist and try again.",
-                            playlist.name
-                        ),
-                    ),
-                }
-                // The UI already showed the change: go back to what Spotify has.
-                util::lock(&self.expected).totals.remove(&playlist.id);
-                self.load_playlists();
-                self.load_playlist_tracks(playlist);
-            }
+            } => self.on_playlist_not_edited(playlist, &edit, error),
             PlaylistJob::Fetched {
                 playlist,
                 index,
@@ -549,9 +465,96 @@ impl LiveBackend {
                 log::warn!("Could not read the album «{name}» to queue it: {error}");
                 self.report(error);
             }
-
             PlaylistJob::Liked { change, result } => self.finish_liked(change, result),
         }
+    }
+
+    /// The tracks of an album arrived, with those that are already in `playlist`.
+    fn finish_album_search(
+        &mut self,
+        playlist: Playlist,
+        name: String,
+        result: Result<(Vec<Track>, Vec<String>), ApiError>,
+    ) {
+        match result {
+            Ok((tracks, found)) => self.sink.send(Event::FoundAlbumInPlaylist {
+                playlist,
+                name,
+                tracks,
+                found,
+            }),
+            Err(error) => {
+                log::warn!(
+                    "Could not read the album «{name}» to add it to «{}»: {error}",
+                    playlist.name
+                );
+                self.report(error);
+            }
+        }
+    }
+
+    fn on_playlist_created(&mut self, name: String, folder: Option<String>, playlist: Playlist) {
+        if let Some(folder) = folder
+            && util::lock(&self.playlist_order).place_new(&playlist.id, &folder)
+        {
+            let order = self.playlist_order.clone();
+            tokio::task::spawn_blocking(move || util::lock(&order).save());
+        }
+        self.sink.send(Event::PlaylistCreated {
+            name,
+            id: Some(playlist.id.clone()),
+        });
+        util::lock(&self.expected).created.push(playlist);
+        self.load_playlists();
+    }
+
+    fn on_playlist_not_created(&self, name: String, error: &ApiError) {
+        log::warn!("Could not create the playlist «{name}»: {error}");
+        self.sink.toast(
+            ToastKind::Error,
+            format!("Could not create “{name}”. {}", error.user_message()),
+        );
+        self.sink.send(Event::PlaylistCreated { name, id: None });
+    }
+
+    /// The UI already showed the new name: it goes back to Spotify's name.
+    fn on_playlist_not_renamed(&mut self, playlist: &Playlist, name: &str, error: &ApiError) {
+        log::warn!(
+            "Could not rename the playlist «{}» to «{name}»: {error}",
+            playlist.name
+        );
+        let is_of_other_user = matches!(error, ApiError::Status { status: 403, .. });
+        let message = if is_of_other_user {
+            format!("Only the creator of “{}” can rename it.", playlist.name)
+        } else {
+            format!(
+                "Could not rename “{}”. {}",
+                playlist.name,
+                error.user_message()
+            )
+        };
+        self.sink.toast(ToastKind::Error, message);
+        util::lock(&self.expected).names.remove(&playlist.id);
+        self.load_playlists();
+    }
+
+    /// The UI already showed the change: it goes back to what Spotify has.
+    fn on_playlist_not_edited(
+        &mut self,
+        playlist: Playlist,
+        edit: &PlaylistEdit,
+        error: EditError,
+    ) {
+        match error {
+            EditError::Api(error) => self.report_playlist_error(error, &playlist),
+            EditError::Plan(error) => self.sink.toast(
+                ToastKind::Error,
+                plan_error_message(&error, edit, &playlist),
+            ),
+        }
+        util::lock(&self.expected).totals.remove(&playlist.id);
+        self.load_playlists();
+        self.load_playlist_tracks(playlist);
     }
 
     fn report_playlist_error(&mut self, error: ApiError, playlist: &Playlist) {
@@ -563,6 +566,26 @@ impl LiveBackend {
             ),
             error => self.report(error),
         }
+    }
+}
+
+fn plan_error_message(error: &PlanError, edit: &PlaylistEdit, playlist: &Playlist) -> String {
+    let adds_tracks = matches!(
+        edit,
+        PlaylistEdit::Insert { .. } | PlaylistEdit::Append { .. }
+    );
+    match error {
+        PlanError::LocalFile if adds_tracks => {
+            "Local files can't be added to a playlist from here.".to_owned()
+        }
+        PlanError::LocalFile => {
+            "Spotify doesn't let you remove just one copy of a repeated local file from here."
+                .to_owned()
+        }
+        PlanError::Stale => format!(
+            "“{}” has changed in Spotify: check the playlist and try again.",
+            playlist.name
+        ),
     }
 }
 

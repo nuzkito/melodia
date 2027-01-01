@@ -130,7 +130,7 @@ pub fn follow(
     let planned = plan.started(uri);
     if let Some(index) = upcoming.iter().position(|track| track.uri == uri) {
         Follow::Upcoming(index)
-    } else if history.last().is_some_and(|track| track.uri == uri) {
+    } else if history.last_played().is_some_and(|track| track.uri == uri) {
         if let Some(current) = history.current() {
             plan.went_back(current.uri.clone());
         }

@@ -89,7 +89,7 @@ pub fn predict(
             let current = state.track.clone()?;
             playback.progress_ms = 0;
             playback.is_playing = true;
-            match history.last() {
+            match history.last_played() {
                 Some(previous) if position <= RESTART_THRESHOLD_MS => {
                     let mut history = history.clone();
                     history.hint_back(now);

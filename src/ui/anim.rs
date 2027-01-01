@@ -58,12 +58,30 @@ pub fn lerp_color(from: Color32, to: Color32, t: f32) -> Color32 {
 pub const ROW_APPEAR_DELAY: f32 = 0.018;
 pub const ROW_APPEAR_DURATION: f32 = 0.18;
 
-/// The progress of the item at `index` of a staggered animation.
 pub fn stagger(elapsed: f32, index: usize, delay: f32, duration: f32) -> f32 {
     if duration <= 0.0 {
         return 1.0;
     }
     ((elapsed - index as f32 * delay) / duration).clamp(0.0, 1.0)
+}
+
+/// The progress (0..1) of the row at `place`, `elapsed` seconds after its list arrived.
+pub fn list_row_appear(elapsed: f32, place: usize) -> f32 {
+    ease_out_cubic(stagger(
+        elapsed,
+        place,
+        ROW_APPEAR_DELAY,
+        ROW_APPEAR_DURATION,
+    ))
+}
+
+pub fn keep_list_appearing(ctx: &Context, elapsed: f32) {
+    const ROWS_ON_SCREEN: f32 = 10.0;
+    keep_animating(
+        ctx,
+        elapsed,
+        ROW_APPEAR_DELAY * ROWS_ON_SCREEN + ROW_APPEAR_DURATION,
+    );
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -228,6 +246,11 @@ fn animated_elapsed(ctx: &Context, elapsed: f64) -> f32 {
 /// animations are not disabled. Finite transitions request immediate repaints.
 pub fn request_frame(ctx: &Context) {
     request_frame_after(ctx, std::time::Duration::from_millis(16));
+}
+
+/// The next frame of a slow, continuous motion (the equalizer, a turning gradient).
+pub fn request_slow_frame(ctx: &Context) {
+    request_frame_after(ctx, std::time::Duration::from_millis(33));
 }
 
 pub fn request_frame_after(ctx: &Context, delay: std::time::Duration) {

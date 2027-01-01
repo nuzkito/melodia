@@ -25,17 +25,16 @@ const REFRESH_EVERY: Duration = Duration::from_secs(10);
 /// The maximum width of the name of the other device on the button. The button cuts longer names
 /// with «…».
 const DEVICE_NAME_MAX_WIDTH: f32 = 180.0;
+const POPOVER_WIDTH: f32 = 280.0;
 /// The end of the name, from the left edge of the square of the icon (the icon is centered in it,
 /// so this leaves a small gap before it).
 const NAME_GAP: f32 = 8.0;
-/// The space left of the name, in the button.
-const NAME_PADDING: f32 = 12.0;
+const NAME_PADDING_LEFT: f32 = 12.0;
 
 #[derive(Default)]
 pub struct DevicesView {
     popover_open: bool,
     popover_size: Vec2,
-    /// The time of the last request for the device list (egui time), if there was one.
     refreshed_at: Option<f64>,
 }
 
@@ -66,20 +65,15 @@ impl DevicesView {
             .as_ref()
             .or(data.elsewhere)
             .or_else(|| data.devices.iter().find(|d| d.is_active));
-        let web_device = match data.web_player {
-            WebPlayerStatus::Ready { device_id } => Some(device_id.as_str()),
-            _ => None,
-        };
-        let here =
-            active.is_some_and(|d| d.name == DEVICE_NAME || Some(d.id.as_str()) == web_device);
+        let this_app = ThisApp::new(data.web_player);
+        let here = active.is_some_and(|device| this_app.is(device));
         let (label, kind) = match active {
             Some(device) if here => ("This app".to_owned(), device.kind.clone()),
             Some(device) => (device.name.clone(), device.kind.clone()),
             None => ("Choose a device".to_owned(), String::new()),
         };
         let open = anim::tween_bool(&ctx, Id::unique("devices-open"), self.popover_open, 0.2);
-        // The name of the different device where the music is, left of the icon.
-        let name = active.filter(|_| !here).map(|device| {
+        let other_device_name = active.filter(|_| !here).map(|device| {
             single_line(
                 ui.painter(),
                 &device.name,
@@ -88,8 +82,10 @@ impl DevicesView {
                 DEVICE_NAME_MAX_WIDTH,
             )
         });
-        let button = match &name {
-            Some(name) => rect.with_min_x(rect.left() + NAME_GAP - name.size().x - NAME_PADDING),
+        let button = match &other_device_name {
+            Some(name) => {
+                rect.with_min_x(rect.left() + NAME_GAP - name.size().x - NAME_PADDING_LEFT)
+            }
             None => rect,
         };
         let response = custom_button(
@@ -108,7 +104,7 @@ impl DevicesView {
                 // Neutral, as the window buttons next to it, also while a device is selected.
                 let color = lerp_color(theme::TEXT_DIM, theme::TEXT, highlight);
                 icons::device(painter, rect.center(), 17.0, &kind, color);
-                if let Some(name) = &name {
+                if let Some(name) = &other_device_name {
                     let pos = pos2(
                         rect.left() + NAME_GAP - name.size().x,
                         rect.center().y - name.size().y / 2.0,
@@ -150,8 +146,7 @@ impl DevicesView {
         data: &DevicesData<'_>,
         actions: &mut Vec<Command>,
     ) {
-        let accent = data.accent;
-        // Below the button, as the «☰» menu.
+        let mut click = None;
         let area = egui::Area::new(Id::unique("devices-popover"))
             .order(Order::Foreground)
             .pivot(Align2::RIGHT_TOP)
@@ -159,78 +154,19 @@ impl DevicesView {
             .constrain(true)
             .show(ctx, |ui| {
                 ui.set_opacity(open);
-                // As the dialogs: the window background, with the complementary color as the main
-                // color.
                 egui::Frame::new()
                     .corner_radius(theme::RADIUS_LARGE)
                     .shadow(ctx.global_style().visuals.popup_shadow)
                     .show(ui, |ui| {
-                        backdrop::framed(ui, Margin::same(8), accent, |ui| {
-                        ui.set_width(280.0);
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        let (title_rect, _) = ui.allocate_exact_size(vec2(280.0, 26.0), Sense::hover());
-                        let title = spaced_line(ui.painter(), "DEVICES", theme::strong(theme::FONT_SMALL), theme::TEXT_FAINT, 1.2);
-                        ui.painter().galley(pos2(title_rect.left() + 10.0, title_rect.center().y - title.size().y / 2.0), title, theme::TEXT_FAINT);
-
-                        let web_device = match data.web_player {
-                            WebPlayerStatus::Ready { device_id } => Some(device_id.as_str()),
-                            _ => None,
-                        };
-                        let device = data.playback.device.as_ref();
-                        let web_active = device.is_some_and(|d| {
-                            Some(d.id.as_str()) == web_device || d.name == DEVICE_NAME
-                        });
-                        match web_player_row(ui, data.web_player, web_active, data.playback.is_playing, accent) {
-                            WebRowAction::Start => actions.push(Command::StartWebPlayer),
-                            WebRowAction::Reauthorize => {
-                                actions.push(Command::ReauthorizeWebPlayer);
-                                self.popover_open = false;
-                            }
-                            WebRowAction::Close => self.popover_open = false,
-                            WebRowAction::None => {}
-                        }
-                        let (line, _) = ui.allocate_exact_size(vec2(280.0, 9.0), Sense::hover());
-                        ui.painter().hline(line.x_range().shrink(8.0), line.center().y, Stroke::new(1.0, theme::BORDER));
-
-                        // The device of the SDK is the row above.
-                        let devices: Vec<&Device> = data
-                            .devices
-                            .iter()
-                            .filter(|d| Some(d.id.as_str()) != web_device && d.name != DEVICE_NAME)
-                            .collect();
-                        if devices.is_empty() {
-                            let text = "No other devices. Open Spotify on this computer, on your phone or in the browser.";
-                            ui.add(egui::Label::new(egui::RichText::new(text).color(theme::TEXT_DIM).font(theme::regular(theme::FONT_BODY))).wrap());
-                            ui.add_space(4.0);
-                        }
-                        for device in devices {
-                            let detail = device.is_active.then_some("Active");
-                            let kind = device.kind.clone();
-                            let row = menu_row(ui, 280.0, Id::unique(("device", &device.id)), &device.name, detail, device.is_active, accent, move |painter, center, color| {
-                                icons::device(painter, center, 18.0, &kind, color);
-                            });
-                            if row.clicked() {
-                                actions.push(Command::TransferPlayback { device_id: device.id.clone() });
-                                self.popover_open = false;
-                            }
-                        }
-
-                        ui.add_space(4.0);
-                        let (line, _) = ui.allocate_exact_size(vec2(280.0, 9.0), Sense::hover());
-                        ui.painter().hline(line.x_range().shrink(8.0), line.center().y, Stroke::new(1.0, theme::BORDER));
-                        if menu_row(ui, 280.0, Id::unique("open-spotify"), "Open Spotify", None, false, accent, |painter, center, color| icons::speaker(painter, center, 16.0, color)).clicked() {
-                            if let Err(error) = open::that_detached("spotify:") {
-                                log::warn!("Could not open the Spotify app: {error}");
-                            }
-                            self.popover_open = false;
-                        }
-                        if menu_row(ui, 280.0, Id::unique("open-web-player"), "Open the web player", None, false, accent, |painter, center, color| icons::device(painter, center, 18.0, "computer", color)).clicked() {
-                            ui.ctx().open_url(OpenUrl::new_tab("https://open.spotify.com"));
-                            self.popover_open = false;
-                        }
+                        backdrop::framed(ui, Margin::same(8), data.accent, |ui| {
+                            click = popover_rows(ui, data);
                         });
                     });
             });
+        if let Some(click) = click {
+            self.popover_open = matches!(click, PopoverClick::PlayHere);
+            click.respond(ctx, actions);
+        }
 
         // The popover hangs from a corner, so egui puts it with the size of the last frame. When
         // the content changes, draw again immediately.
@@ -254,11 +190,163 @@ impl DevicesView {
     }
 }
 
-enum WebRowAction {
-    None,
-    Start,
+/// A click on a row of the popover.
+enum PopoverClick {
+    PlayHere,
     Reauthorize,
+    /// The music goes to the device with this ID.
+    TransferTo(String),
+    OpenSpotify,
+    OpenWebPlayer,
+    /// The device already plays: only the popover closes.
     Close,
+}
+
+impl PopoverClick {
+    fn respond(self, ctx: &egui::Context, actions: &mut Vec<Command>) {
+        match self {
+            Self::PlayHere => actions.push(Command::StartWebPlayer),
+            Self::Reauthorize => actions.push(Command::ReauthorizeWebPlayer),
+            Self::TransferTo(device_id) => actions.push(Command::TransferPlayback { device_id }),
+            Self::OpenSpotify => {
+                if let Err(error) = open::that_detached("spotify:") {
+                    log::warn!("Could not open the Spotify app: {error}");
+                }
+            }
+            Self::OpenWebPlayer => ctx.open_url(OpenUrl::new_tab("https://open.spotify.com")),
+            Self::Close => {}
+        }
+    }
+}
+
+/// This app, the other devices and the links to Spotify.
+fn popover_rows(ui: &mut Ui, data: &DevicesData<'_>) -> Option<PopoverClick> {
+    ui.set_width(POPOVER_WIDTH);
+    ui.spacing_mut().item_spacing.y = 2.0;
+    popover_title(ui);
+    let this_app = ThisApp::new(data.web_player);
+    let active = data
+        .playback
+        .device
+        .as_ref()
+        .is_some_and(|device| this_app.is(device));
+    let playing = data.playback.is_playing;
+    let mut click = web_player_row(ui, data.web_player, active, playing, data.accent);
+    separator(ui);
+    click = other_device_rows(ui, data, &this_app).or(click);
+    ui.add_space(4.0);
+    separator(ui);
+    spotify_link_rows(ui, data.accent).or(click)
+}
+
+fn popover_title(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(vec2(POPOVER_WIDTH, 26.0), Sense::hover());
+    let title = spaced_line(
+        ui.painter(),
+        "DEVICES",
+        theme::strong(theme::FONT_SMALL),
+        theme::TEXT_FAINT,
+        1.2,
+    );
+    let pos = pos2(rect.left() + 10.0, rect.center().y - title.size().y / 2.0);
+    ui.painter().galley(pos, title, theme::TEXT_FAINT);
+}
+
+fn separator(ui: &mut Ui) {
+    let (line, _) = ui.allocate_exact_size(vec2(POPOVER_WIDTH, 9.0), Sense::hover());
+    ui.painter().hline(
+        line.x_range().shrink(8.0),
+        line.center().y,
+        Stroke::new(1.0, theme::BORDER),
+    );
+}
+
+fn other_device_rows(
+    ui: &mut Ui,
+    data: &DevicesData<'_>,
+    this_app: &ThisApp<'_>,
+) -> Option<PopoverClick> {
+    let mut others = data
+        .devices
+        .iter()
+        .filter(|device| !this_app.is(device))
+        .peekable();
+    if others.peek().is_none() {
+        let text = egui::RichText::new(
+            "No other devices. Open Spotify on this computer, on your phone or in the browser.",
+        );
+        let text = text
+            .color(theme::TEXT_DIM)
+            .font(theme::regular(theme::FONT_BODY));
+        ui.add(egui::Label::new(text).wrap());
+        ui.add_space(4.0);
+    }
+    let mut click = None;
+    for device in others {
+        let row = menu_row(
+            ui,
+            POPOVER_WIDTH,
+            Id::unique(("device", &device.id)),
+            &device.name,
+            device.is_active.then_some("Active"),
+            device.is_active,
+            data.accent,
+            |painter, center, color| icons::device(painter, center, 18.0, &device.kind, color),
+        );
+        if row.clicked() {
+            click = Some(PopoverClick::TransferTo(device.id.clone()));
+        }
+    }
+    click
+}
+
+fn spotify_link_rows(ui: &mut Ui, accent: Color32) -> Option<PopoverClick> {
+    let spotify = menu_row(
+        ui,
+        POPOVER_WIDTH,
+        Id::unique("open-spotify"),
+        "Open Spotify",
+        None,
+        false,
+        accent,
+        |painter, center, color| icons::speaker(painter, center, 16.0, color),
+    );
+    let web_player = menu_row(
+        ui,
+        POPOVER_WIDTH,
+        Id::unique("open-web-player"),
+        "Open the web player",
+        None,
+        false,
+        accent,
+        |painter, center, color| icons::device(painter, center, 18.0, "computer", color),
+    );
+    if spotify.clicked() {
+        Some(PopoverClick::OpenSpotify)
+    } else if web_player.clicked() {
+        Some(PopoverClick::OpenWebPlayer)
+    } else {
+        None
+    }
+}
+
+/// Recognizes the device of the player in this app.
+struct ThisApp<'a> {
+    device_id: Option<&'a str>,
+}
+
+impl<'a> ThisApp<'a> {
+    fn new(web_player: &'a WebPlayerStatus) -> Self {
+        let device_id = match web_player {
+            WebPlayerStatus::Ready { device_id } => Some(device_id.as_str()),
+            _ => None,
+        };
+        Self { device_id }
+    }
+
+    fn is(&self, device: &Device) -> bool {
+        device.name == DEVICE_NAME || Some(device.id.as_str()) == self.device_id
+    }
 }
 
 /// «Play in this app»: the embedded web player, with its state and, when necessary, an
@@ -269,7 +357,7 @@ fn web_player_row(
     active: bool,
     playing: bool,
     accent: Color32,
-) -> WebRowAction {
+) -> Option<PopoverClick> {
     let ctx = ui.ctx().clone();
     let time = ctx.input(|i| i.time);
     let starting = *status == WebPlayerStatus::Starting;
@@ -282,7 +370,7 @@ fn web_player_row(
         WebPlayerStatus::Ready { .. } => (Some("Ready"), theme::TEXT_FAINT),
         WebPlayerStatus::Failed(_) => (Some("Error"), theme::DANGER),
     };
-    let (rect, _) = ui.allocate_exact_size(vec2(280.0, 40.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(POPOVER_WIDTH, 40.0), Sense::hover());
     let label = "Play in this app";
     let response = custom_button(
         ui,
@@ -348,60 +436,60 @@ fn web_player_row(
     if starting {
         anim::request_frame(&ctx);
     } else if active && playing {
-        anim::request_frame_after(&ctx, Duration::from_millis(33));
+        anim::request_slow_frame(&ctx);
     }
 
-    let explanation = match status {
-        WebPlayerStatus::Off => Some((
+    show_explanation(ui, status);
+    let reconnect_clicked = *status == WebPlayerStatus::NeedsReauth && reconnect_button(ui);
+    if !response.clicked() && !reconnect_clicked {
+        return None;
+    }
+    match status {
+        WebPlayerStatus::NeedsReauth => Some(PopoverClick::Reauthorize),
+        WebPlayerStatus::Ready { .. } if active => Some(PopoverClick::Close),
+        WebPlayerStatus::Starting => None,
+        _ => Some(PopoverClick::PlayHere),
+    }
+}
+
+/// Tells what the state of the web player means, under its row.
+fn show_explanation(ui: &mut Ui, status: &WebPlayerStatus) {
+    let (text, color) = match status {
+        WebPlayerStatus::Ready { .. } => return,
+        WebPlayerStatus::Off => (
             "The music plays in Melodia, without opening Spotify.".to_owned(),
             theme::TEXT_FAINT,
-        )),
-        WebPlayerStatus::Starting => Some(("Connecting to Spotify…".to_owned(), theme::TEXT_FAINT)),
-        WebPlayerStatus::Unavailable(reason) => Some((reason.clone(), theme::TEXT_FAINT)),
-        WebPlayerStatus::NeedsReauth => Some((
+        ),
+        WebPlayerStatus::Starting => ("Connecting to Spotify…".to_owned(), theme::TEXT_FAINT),
+        WebPlayerStatus::Unavailable(reason) => (reason.clone(), theme::TEXT_FAINT),
+        WebPlayerStatus::NeedsReauth => (
             "Spotify needs a new permission to play here. Reconnect your account (the browser will open).".to_owned(),
             theme::TEXT_DIM,
-        )),
-        WebPlayerStatus::Failed(reason) => Some((format!("{reason} Click to try again."), theme::DANGER)),
-        WebPlayerStatus::Ready { .. } => None,
+        ),
+        WebPlayerStatus::Failed(reason) => {
+            (format!("{reason} Click to try again."), theme::DANGER)
+        }
     };
-    let mut action = WebRowAction::None;
-    if let Some((text, color)) = explanation {
-        ui.horizontal(|ui| {
-            ui.add_space(34.0);
-            let text = egui::RichText::new(text)
-                .color(color)
-                .font(theme::regular(theme::FONT_SMALL));
-            ui.add(egui::Label::new(text).wrap());
-        });
-        ui.add_space(4.0);
-    }
-    if *status == WebPlayerStatus::NeedsReauth {
-        ui.horizontal(|ui| {
-            ui.add_space(30.0);
-            if text_button(
-                ui,
-                Id::unique("web-player-reauth"),
-                "Reconnect",
-                theme::strong(theme::FONT_SMALL),
-            )
-            .clicked()
-            {
-                action = WebRowAction::Reauthorize;
-            }
-        });
-        ui.add_space(4.0);
-    }
+    ui.horizontal(|ui| {
+        ui.add_space(34.0);
+        let text = egui::RichText::new(text)
+            .color(color)
+            .font(theme::regular(theme::FONT_SMALL));
+        ui.add(egui::Label::new(text).wrap());
+    });
+    ui.add_space(4.0);
+}
 
-    if response.clicked() {
-        action = match status {
-            WebPlayerStatus::NeedsReauth => WebRowAction::Reauthorize,
-            WebPlayerStatus::Ready { .. } if active => WebRowAction::Close,
-            WebPlayerStatus::Starting => WebRowAction::None,
-            _ => WebRowAction::Start,
-        };
-    }
-    action
+fn reconnect_button(ui: &mut Ui) -> bool {
+    let clicked = ui
+        .horizontal(|ui| {
+            ui.add_space(30.0);
+            let font = theme::strong(theme::FONT_SMALL);
+            text_button(ui, Id::unique("web-player-reauth"), "Reconnect", font).clicked()
+        })
+        .inner;
+    ui.add_space(4.0);
+    clicked
 }
 
 /// A row of a popover menu, with the width `width`, without an icon.

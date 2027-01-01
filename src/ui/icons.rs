@@ -134,10 +134,9 @@ pub fn folder(painter: &Painter, center: Pos2, size: f32, open: f32, color: Colo
     );
     painter.rect_filled(body, corner, back);
     if open > 0.0 {
-        // A sheet comes up out of it.
-        let rise = 0.08 * open;
+        let sheet_rise = 0.08 * open;
         let sheet = Rect::from_min_max(
-            at(center, size, (-0.32, -0.22 - rise)),
+            at(center, size, (-0.32, -0.22 - sheet_rise)),
             at(center, size, (0.32, 0.2)),
         );
         let paper = lerp_color(color, Color32::WHITE, 0.75).gamma_multiply(open);
@@ -231,7 +230,6 @@ pub fn plus_to_check(painter: &Painter, center: Pos2, size: f32, check_t: f32, c
         }
     }
     if t > 0.0 {
-        // Draw the check gradually along its two segments.
         let points = [(-0.30, 0.02), (-0.08, 0.24), (0.32, -0.22)].map(|p| at(center, size, p));
         let first = (t * 2.0).min(1.0);
         let second = (t * 2.0 - 1.0).clamp(0.0, 1.0);

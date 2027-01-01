@@ -288,7 +288,6 @@ impl SpotifyClient {
             .await
     }
 
-    /// The volume of the active device, from 0 to 100.
     pub async fn set_volume(&self, percent: u8) -> Result<(), ApiError> {
         let query = [("volume_percent", percent.min(100).to_string())];
         self.command(Method::PUT, "/me/player/volume", &query, None)

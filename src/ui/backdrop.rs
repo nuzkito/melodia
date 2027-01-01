@@ -170,7 +170,6 @@ fn glow_texture(ctx: &Context) -> TextureId {
     texture_id
 }
 
-/// The full texture.
 const FULL_UV: Rect = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
 
 /// Paints the background over `rect`.

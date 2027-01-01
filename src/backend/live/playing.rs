@@ -369,7 +369,7 @@ impl LiveBackend {
             && (!state.is_playing || track_changed)
             && reported != Some(next.uri.as_str())
                 // The user pushed "previous" on a different device just before the end.
-            && reported != self.history.last().map(|t| t.uri.as_str())
+            && reported != self.history.last_played().map(|t| t.uri.as_str())
     }
 
     /// The track that showed as playing got to its end (the user did not skip it).

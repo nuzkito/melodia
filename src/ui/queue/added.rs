@@ -13,8 +13,7 @@ use crate::ui::widgets::{custom_button_with_ring, single_line};
 /// The seconds to wait for added tracks to show in the queue (a playlist arrives when the backend
 /// has read it).
 const ARRIVAL_WAIT: f64 = 6.0;
-/// The seconds that the notice of tracks added out of view stays.
-const NOTICE_SECS: f64 = 3.0;
+const NOTICE_STAYS_SECONDS: f64 = 3.0;
 
 #[derive(Default)]
 pub struct AddedTracks {
@@ -127,7 +126,7 @@ impl AddedTracks {
             .collect();
         if targets.is_empty()
             || targets.iter().any(|p| p.in_sight(view))
-            || time - notice.since > NOTICE_SECS
+            || time - notice.since > NOTICE_STAYS_SECONDS
         {
             notice.fading_out = true;
         }

@@ -200,7 +200,7 @@ impl QueueView {
                 alpha: 1.0,
                 morph: 1.0,
                 pinned: false,
-                playing: 0.0,
+                equalizer_motion: 0.0,
                 accent: data.accent,
                 time: ui.ctx().input(|i| i.time),
             },

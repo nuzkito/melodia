@@ -22,8 +22,7 @@ pub(super) struct LikedChange {
 #[derive(Default)]
 pub(super) struct LikedChanges {
     last_id: u64,
-    /// For each track (URI), its changes.
-    pending: HashMap<String, PendingChanges>,
+    pending_by_uri: HashMap<String, PendingChanges>,
 }
 
 struct PendingChanges {
@@ -37,9 +36,9 @@ impl LikedChanges {
     fn start(&mut self, track: Track, liked: bool, confirm: bool) -> LikedChange {
         self.last_id += 1;
         let id = self.last_id;
-        self.pending
+        self.pending_by_uri
             .entry(track.uri.clone())
-            .and_modify(|pending| pending.newest = id)
+            .and_modify(|pending_by_uri| pending_by_uri.newest = id)
             .or_insert(PendingChanges {
                 newest: id,
                 saved: !liked,
@@ -55,21 +54,21 @@ impl LikedChanges {
     /// Records the answer to `change`. If it is the newest change of its track, returns the state
     /// of the track in Spotify.
     fn finish(&mut self, change: &LikedChange, accepted: bool) -> Option<bool> {
-        let pending = self.pending.get_mut(&change.track.uri)?;
+        let pending_by_uri = self.pending_by_uri.get_mut(&change.track.uri)?;
         if accepted {
-            pending.saved = change.liked;
+            pending_by_uri.saved = change.liked;
         }
-        if pending.newest != change.id {
+        if pending_by_uri.newest != change.id {
             return None;
         }
-        let saved = pending.saved;
-        self.pending.remove(&change.track.uri);
+        let saved = pending_by_uri.saved;
+        self.pending_by_uri.remove(&change.track.uri);
         Some(saved)
     }
 
     /// Forgets the changes, because the session ends.
     pub(super) fn clear(&mut self) {
-        self.pending.clear();
+        self.pending_by_uri.clear();
     }
 }
 

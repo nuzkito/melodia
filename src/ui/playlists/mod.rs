@@ -42,6 +42,7 @@ use super::anim::{self, ease_out_cubic};
 use super::context_menu::ContextMenu;
 use super::dnd;
 use super::icons;
+use super::recent_adds::RecentAdds;
 use super::textures::TextureCache;
 use super::theme;
 use super::widgets;
@@ -54,15 +55,12 @@ const ROW_HEIGHT: f32 = widgets::ROW_HEIGHT;
 /// «New playlist» button here, and the search row in the middle column. The two rows have the same
 /// center, so they align.
 pub const HEADER_CENTER_Y: f32 = TITLE_HEIGHT / 2.0 - 2.0;
-/// The seconds for a level to slide in when the user opens or leaves a folder.
-const LEVEL_SLIDE: f32 = 0.28;
-/// The seconds for a folder (or the breadcrumb) to pop after it receives an item.
-const TOOK_POP: f32 = 0.4;
+const LEVEL_SLIDE_SECONDS: f32 = 0.28;
+const TOOK_POP_SECONDS: f32 = 0.4;
 
 #[derive(Default)]
 pub struct PlaylistsView {
-    /// The playlists that recently received a track from here (id → time), for the ✓.
-    added_at: HashMap<String, f64>,
+    recent_adds: RecentAdds,
     /// The playlist that the user clicked in this frame, to show its tracks.
     clicked: Option<Playlist>,
     level: Level,
@@ -71,7 +69,6 @@ pub struct PlaylistsView {
     creating: CreatingPlaylists,
     /// An item dropped on a folder, which flies into it.
     swallow: Swallow,
-    /// The menu of a folder (right click).
     folder_menu: FolderMenu,
     /// The menu of a playlist (right click), with «Share».
     playlist_menu: ContextMenu,
@@ -89,7 +86,7 @@ pub struct PlaylistsData<'a> {
 impl PlaylistsView {
     /// The app adds a track that the user dropped on the playlist `id`. Its row shows a ✓.
     pub fn on_added(&mut self, id: &str, time: f64) {
-        self.added_at.insert(id.to_owned(), time);
+        self.recent_adds.insert(id, time);
     }
 
     /// Spotify answered the creation of the playlist `name` (see
@@ -163,13 +160,12 @@ impl PlaylistsView {
     ) -> bool {
         let ctx = ui.ctx().clone();
         let time = ctx.input(|i| i.time);
-        self.added_at.retain(|_, at| time - *at < 2.0);
+        self.recent_adds.forget_old(time);
         let loaded = self.settle(&ctx, data);
 
         let title = Rect::from_min_size(rect.min, vec2(rect.width(), TITLE_HEIGHT));
         let over_crumb = self.header(ui, title, loaded, data, actions);
 
-        // The user drags a track or an album: the playlists light up as positions to drop it.
         let dragging_track = dnd::current(&ctx).is_some_and(|d| addable(&d.item));
         let glow = anim::tween_bool(&ctx, Id::unique("playlists-drop-glow"), dragging_track, 0.2);
         if glow > 0.001 {
@@ -269,15 +265,14 @@ impl PlaylistsView {
         actions: &mut Vec<Command>,
     ) -> bool {
         let ctx = ui.ctx().clone();
-        // When the user opens or leaves a folder, the new level slides in.
         let level = anim::since_change(
             &ctx,
             Id::unique("playlists-level"),
             self.level.folder(),
             false,
         );
-        anim::keep_animating(&ctx, level, LEVEL_SLIDE);
-        let slide = ease_out_cubic(level / LEVEL_SLIDE);
+        anim::keep_animating(&ctx, level, LEVEL_SLIDE_SECONDS);
+        let slide = ease_out_cubic(level / LEVEL_SLIDE_SECONDS);
         let playlists = match data.status {
             PlaylistsStatus::Loading => {
                 widgets::skeleton_rows(ui, rect, ctx.input(|i| i.time), 6);

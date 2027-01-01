@@ -61,7 +61,6 @@ pub struct MusicApp {
     account_menu: AccountMenu,
     /// The device picker, left of the «☰» menu.
     devices_view: DevicesView,
-    /// The changelog dialog, which opens from the «☰» menu.
     changelog: Changelog,
     /// Asks the user before it adds a track to a playlist that already has it.
     playlist_adds: PlaylistAdds,
@@ -72,7 +71,6 @@ pub struct MusicApp {
     installed: bool,
 }
 
-/// The areas of the main screen.
 struct Columns {
     sidebar: Rect,
     middle: Rect,

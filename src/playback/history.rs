@@ -47,8 +47,7 @@ impl PlayHistory {
         self.current.as_ref()
     }
 
-    /// The most recent track that played before the current track.
-    pub fn last(&self) -> Option<&Track> {
+    pub fn last_played(&self) -> Option<&Track> {
         self.entries.last()
     }
 
@@ -83,7 +82,7 @@ impl PlayHistory {
         }
 
         let hinted = self.back_hint_until.is_some_and(|until| now <= until);
-        let went_back = hinted && self.last().is_some_and(|last| last.uri == track.uri);
+        let went_back = hinted && self.last_played().is_some_and(|last| last.uri == track.uri);
         if went_back {
             self.entries.pop();
             self.back_hint_until = None;
@@ -135,7 +134,7 @@ impl PlayHistory {
     /// Removes the latest entry if it is `uri` (a skipped track that will play after all), and
     /// returns it.
     pub fn forget_last(&mut self, uri: &str) -> Option<Track> {
-        if self.last().is_some_and(|last| last.uri == uri) {
+        if self.last_played().is_some_and(|last| last.uri == uri) {
             self.entries.pop()
         } else {
             None
@@ -155,7 +154,7 @@ impl PlayHistory {
     }
 
     fn push(&mut self, track: Track) {
-        if self.last().is_some_and(|last| last.uri == track.uri) {
+        if self.last_played().is_some_and(|last| last.uri == track.uri) {
             return;
         }
         self.entries.push(track);

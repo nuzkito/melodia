@@ -28,7 +28,6 @@ pub struct SavedQueue {
 }
 
 impl SavedQueue {
-    /// `None` when there is nothing to save.
     pub fn new(
         previous: &[Track],
         current: Option<&Track>,

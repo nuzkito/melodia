@@ -1,7 +1,7 @@
 //! The rows of the queue, the slot for the dragged item, and the card of the current track, which
 //! stays pinned to an edge while the list scrolls.
 
-use egui::{Align, Id, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+use egui::{Align, Context, Id, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 
 use super::added::Placed;
 use super::card::{Card, CardStyle};
@@ -12,7 +12,7 @@ use crate::backend::Command;
 use crate::model::{QueueEdit, QueuePosition, Track};
 use crate::ui::anim::{self, ease_out_cubic, lerp};
 use crate::ui::dnd::{self, DragItem, DragOrigin};
-use crate::ui::textures::{Cover, THUMB_PX, TextureCache};
+use crate::ui::textures::{Cover, TextureCache};
 use crate::ui::track_row::{RowStyle, track_row};
 use crate::ui::widgets;
 
@@ -29,9 +29,57 @@ struct Frame<'a> {
     entries: Entries<'a>,
     data: &'a QueueData<'a>,
     dragging: Option<&'a Dragging>,
-    /// The motion (0..1) of the equalizer.
-    playing: f32,
+    slot: SlotState,
+    equalizer_motion: f32,
     time: f64,
+}
+
+/// The slot for the dragged item. It opens where the item would go. While the user drags a queued
+/// track to a different area, it stays at the old position of the track.
+struct SlotState {
+    slot: Slot,
+    alpha: f32,
+    just_appeared: bool,
+}
+
+impl<'a> Frame<'a> {
+    /// The dragged item is over the queue, and the user can drop it there.
+    fn over(&self) -> bool {
+        self.dragging.is_some_and(Dragging::over_target)
+    }
+
+    fn lifted(&self) -> Option<usize> {
+        self.dragging.and_then(|d| d.lifted)
+    }
+
+    /// The position of the floating copy over the other rows gives the drop position.
+    fn drop_at(&self, list_top: f32) -> Option<DropAt> {
+        let other_rows = self
+            .entries
+            .rows(&self.entries.without(self.lifted()), self.slot.slot);
+        self.dragging?.drop_at(&self.entries, &other_rows, list_top)
+    }
+
+    fn rows(&self, drop_at: Option<DropAt>) -> Vec<Row<'a>> {
+        let order = self.entries.with_slot(drop_at, self.lifted());
+        self.entries.rows(&order, self.slot.slot)
+    }
+
+    /// The rect of `row`, which glides to `target`, and its opacity while it appears.
+    fn row_rect(&self, ctx: &Context, area: Rect, row: &Row<'_>, target: f32) -> (Rect, f32) {
+        let y_id = row.id.with("y");
+        if row.id == self.slot.slot.id && self.slot.just_appeared {
+            anim::set_tween_value(ctx, y_id, target);
+        }
+        let offset = anim::tween(ctx, y_id, target, GLIDE);
+        let seen = anim::since_change(ctx, row.id.with("seen"), (), true);
+        anim::keep_animating(ctx, seen, anim::ROW_APPEAR_DURATION);
+        let rect = Rect::from_min_size(
+            pos2(area.left(), area.top() + offset),
+            vec2(area.width(), row.height),
+        );
+        (rect, ease_out_cubic(seen / anim::ROW_APPEAR_DURATION))
+    }
 }
 
 /// The position and look of the row of a track.
@@ -55,17 +103,12 @@ impl TrackPlace<'_> {
                 alpha: self.alpha,
                 morph: self.morph,
                 pinned,
-                playing: frame.playing,
+                equalizer_motion: frame.equalizer_motion,
                 accent: frame.data.accent,
                 time: frame.time,
             },
         }
     }
-}
-
-fn cover(textures: &mut TextureCache, track: &Track, time: f64) -> Option<Cover> {
-    let url = track.cover_small.as_deref()?;
-    textures.get(url, THUMB_PX, time)
 }
 
 impl QueueView {
@@ -83,37 +126,13 @@ impl QueueView {
         let uris = whole_queue(data.queue).map(|t| t.uri.as_str());
         let entries = Entries::new(data.queue, self.keys.update(uris, time));
         self.last_keys.clone_from(&entries.keys);
-        let lifted = dragging.and_then(|d| d.lifted);
-        let over = dragging.is_some_and(Dragging::over_target);
-        // The slot opens where the track would go. While the user drags a queued track to a
-        // different area, the slot stays at the old position of the track.
-        let slot_shown = over || lifted.is_some();
-        let slot_alpha = anim::tween_bool(&ctx, Id::unique("queue-slot"), slot_shown, 0.2);
-        let slot_appeared = slot_shown && !self.slot_shown;
-        self.slot_shown = slot_shown;
-        // The card of the current track leaves a gap of its own size.
-        let slot = Slot {
-            id: Id::unique("queue-drop-slot"),
-            height: if lifted.is_some_and(|index| entries.is_current(index)) {
-                CARD_HEIGHT
-            } else {
-                ROW_HEIGHT
-            },
-        };
-        // The list before the drag (without the dragged track). The position of the floating copy
-        // over it gives the drop position.
-        let before = entries.rows(&entries.without(lifted), slot);
-
-        let current_key = entries.current_key();
-        let scroll_to_current = current_key != self.scrolled_to && dragging.is_none();
-        if dragging.is_none() {
-            self.scrolled_to = current_key;
-        }
+        let scroll_to_current = self.current_changed(entries.current_key(), dragging.is_some());
         let frame = Frame {
+            slot: self.slot_state(&ctx, &entries, dragging),
             entries,
             data,
             dragging,
-            playing: anim::tween_bool(
+            equalizer_motion: anim::tween_bool(
                 &ctx,
                 Id::unique("queue-playing"),
                 data.playback.is_playing,
@@ -129,82 +148,111 @@ impl QueueView {
                 .layout(Layout::top_down(Align::Min)),
         );
         list_ui.set_clip_rect(content.intersect(ui.clip_rect()));
-        // The part of each edge that the pinned card of the current track uses.
         let mut pinned_insets = (0.0, 0.0);
         let scrolled = egui::ScrollArea::vertical()
             .id_salt("queue-scroll")
             .auto_shrink([false, false])
             .show(&mut list_ui, |ui| {
-                let width = ui.available_width();
-                let list_top = ui.cursor().top();
-                let drop_at = dragging.and_then(|d| d.drop_at(&frame.entries, &before, list_top));
-                let rows = frame
-                    .entries
-                    .rows(&frame.entries.with_slot(drop_at, lifted), slot);
-                let total = list_height(&rows, &frame.entries, ui.clip_rect().height());
-                let (area, _) = ui.allocate_exact_size(vec2(width, total), Sense::hover());
+                let drop_at = frame.drop_at(ui.cursor().top());
+                let rows = frame.rows(drop_at);
+                let height = list_height(&rows, &frame.entries, ui.clip_rect().height());
+                let (area, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
                 self.drop_item(ui, &frame, drop_at, area, actions);
-
-                // Near the top or bottom edge, the list scrolls by itself.
-                if let Some(d) = dragging.filter(|_| over) {
-                    dnd::autoscroll(ui, area, d.pointer.y);
+                if let Some(dragging) = dragging.filter(|_| frame.over()) {
+                    dnd::autoscroll(ui, area, dragging.pointer.y);
                 }
 
-                let mut y = 0.0;
-                let mut current_target = None;
-                let mut card = None;
-                for row in &rows {
-                    let target = y;
-                    y += row.height;
-                    if row.id == slot.id && slot_appeared {
-                        anim::set_tween_value(&ctx, row.id.with("y"), target);
-                    }
-                    let offset = anim::tween(&ctx, row.id.with("y"), target, GLIDE);
-                    let seen = anim::since_change(&ctx, row.id.with("seen"), (), true);
-                    anim::keep_animating(&ctx, seen, anim::ROW_APPEAR_DURATION);
-                    let appear = ease_out_cubic(seen / anim::ROW_APPEAR_DURATION);
-                    let rect = Rect::from_min_size(
-                        pos2(area.left(), area.top() + offset),
-                        vec2(width, row.height),
-                    );
-                    let Some(place) = track_place(ui, &frame, row, rect, appear) else {
-                        dnd::drop_slot(ui, rect, slot.id, over, slot_alpha, data.accent);
-                        continue;
-                    };
-                    if frame.entries.is_current(place.index) {
-                        // The card at the top, under a small part of the last played track.
-                        let peek = PREVIOUS_PEEK.min(target);
-                        current_target = Some(Rect::from_min_size(
-                            pos2(area.left(), area.top() + target - peek),
-                            vec2(width, CARD_HEIGHT + peek),
-                        ));
-                        // Draw it last: when it is pinned, it goes over the other rows.
-                        card = Some(place);
-                    } else if ui.is_rect_visible(place.rect) {
-                        self.track_entry(ui, &frame, &place, textures, actions);
-                    }
+                let current = self.rows(ui, &frame, &rows, area, textures, actions);
+                if let Some((card, _)) = &current {
+                    pinned_insets = self.pinned_card(ui, &frame, card, textures, actions);
                 }
-                if let Some(card) = card {
-                    pinned_insets = self.pinned_card(ui, &frame, &card, textures, actions);
+                if scroll_to_current && let Some((_, scroll_target)) = current {
+                    ui.scroll_to_rect(scroll_target, Some(Align::Min));
                 }
-                // A new current track goes to the top, so that the upcoming tracks show below it.
-                if scroll_to_current && let Some(target) = current_target {
-                    ui.scroll_to_rect(target, Some(Align::Min));
-                }
-
-                // The part of the list that shows tracks (not under the pinned card).
-                let viewport = ui.clip_rect();
-                let view = Rect::from_min_max(
-                    pos2(viewport.left(), viewport.top() + pinned_insets.0),
-                    pos2(viewport.right(), viewport.bottom() - pinned_insets.1),
+                let not_under_card = without_insets(ui.clip_rect(), pinned_insets);
+                self.added_notice(
+                    ui,
+                    &frame,
+                    &placed(&rows, &frame.entries, area),
+                    not_under_card,
                 );
-                let placed = placed(&rows, &frame.entries, area);
-                self.added.watch(&placed, view, time);
-                if let Some(target) = self.added.notice(ui, view, &placed, data.accent, time) {
-                    ui.scroll_to_rect(target, Some(Align::Center));
-                }
             });
         widgets::scroll_hints(&list_ui, &scrolled, pinned_insets);
+    }
+
+    /// True if the list must scroll to a new current track, which goes to the top, so that the
+    /// upcoming tracks show below it. During a drag, the list waits.
+    fn current_changed(&mut self, current_key: Option<u64>, is_dragging: bool) -> bool {
+        if is_dragging {
+            return false;
+        }
+        std::mem::replace(&mut self.scrolled_to, current_key) != current_key
+    }
+
+    fn slot_state(
+        &mut self,
+        ctx: &Context,
+        entries: &Entries<'_>,
+        dragging: Option<&Dragging>,
+    ) -> SlotState {
+        let lifted = dragging.and_then(|d| d.lifted);
+        let shown = lifted.is_some() || dragging.is_some_and(Dragging::over_target);
+        let was_shown = std::mem::replace(&mut self.slot_shown, shown);
+        let lifts_card = lifted.is_some_and(|index| entries.is_current(index));
+        SlotState {
+            slot: Slot {
+                id: Id::unique("queue-drop-slot"),
+                height: if lifts_card { CARD_HEIGHT } else { ROW_HEIGHT },
+            },
+            alpha: anim::tween_bool(ctx, Id::unique("queue-slot"), shown, 0.2),
+            just_appeared: shown && !was_shown,
+        }
+    }
+
+    /// Draws all the rows but the current track: when its card is pinned, it goes over them.
+    /// Returns the place of that card, and the rect to scroll to when its track starts.
+    fn rows<'a>(
+        &mut self,
+        ui: &mut Ui,
+        frame: &Frame<'a>,
+        rows: &[Row<'a>],
+        area: Rect,
+        textures: &mut TextureCache,
+        actions: &mut Vec<Command>,
+    ) -> Option<(TrackPlace<'a>, Rect)> {
+        let mut top = 0.0;
+        let mut current = None;
+        for row in rows {
+            let target = top;
+            top += row.height;
+            let (rect, appear) = frame.row_rect(ui.ctx(), area, row, target);
+            let Some(place) = track_place(ui, frame, row, rect, appear) else {
+                let SlotState { slot, alpha, .. } = &frame.slot;
+                dnd::drop_slot(ui, rect, slot.id, frame.over(), *alpha, frame.data.accent);
+                continue;
+            };
+            if frame.entries.is_current(place.index) {
+                let peek = PREVIOUS_PEEK.min(target);
+                let scroll_target = Rect::from_min_size(
+                    pos2(area.left(), area.top() + target - peek),
+                    vec2(area.width(), CARD_HEIGHT + peek),
+                );
+                current = Some((place, scroll_target));
+            } else if ui.is_rect_visible(place.rect) {
+                self.track_entry(ui, frame, &place, textures, actions);
+            }
+        }
+        current
+    }
+
+    /// The notice about a new track that is out of `view`. A click on it scrolls to the track.
+    fn added_notice(&mut self, ui: &mut Ui, frame: &Frame<'_>, placed: &[Placed], view: Rect) {
+        self.added.watch(placed, view, frame.time);
+        let accent = frame.data.accent;
+        if let Some(target) = self.added.notice(ui, view, placed, accent, frame.time) {
+            ui.scroll_to_rect(target, Some(Align::Center));
+        }
     }
 
     /// If the user dropped the dragged item, it goes to `drop_at`.
@@ -224,8 +272,8 @@ impl QueueView {
             return;
         }
         actions.extend(dragging.drop_command(at));
-        // Something new: a notice tells if it goes out of view.
-        if matches!(at, DropAt::Next(_)) {
+        let adds_tracks = matches!(at, DropAt::Next(_));
+        if adds_tracks {
             self.added.expect(&frame.entries.keys);
         }
         // A dropped track glides from the drop point to its position (a playlist arrives when the
@@ -255,9 +303,9 @@ impl QueueView {
         actions: &mut Vec<Command>,
     ) {
         let &TrackPlace { track, index, .. } = place;
-        let cover = cover(textures, track, frame.time);
-        if place.morph > 0.001 {
-            // It still changes back into a row.
+        let cover = textures.thumbnail(track.cover_small.as_deref(), frame.time);
+        let is_shrinking_card = place.morph > 0.001;
+        if is_shrinking_card {
             let card = place.card(frame, cover.as_ref(), false);
             self.card
                 .show_leaving(ui, place.rect, &card, track, frame.data.playback);
@@ -274,7 +322,7 @@ impl QueueView {
             RowStyle {
                 alpha: place.alpha,
                 current: false,
-                playing: frame.playing,
+                equalizer_motion: frame.equalizer_motion,
                 pause_button: false,
                 // A locked track can go only to a playlist.
                 draggable: true,
@@ -335,7 +383,7 @@ impl QueueView {
         if !ui.is_rect_visible(card_rect) {
             return insets;
         }
-        let cover = cover(textures, place.track, frame.time);
+        let cover = textures.thumbnail(place.track.cover_small.as_deref(), frame.time);
         let card = place.card(frame, cover.as_ref(), pinned);
         let grab = self
             .card
@@ -352,6 +400,11 @@ impl QueueView {
         }
         insets
     }
+}
+
+fn without_insets(rect: Rect, (top, bottom): (f32, f32)) -> Rect {
+    rect.with_min_y(rect.top() + top)
+        .with_max_y(rect.bottom() - bottom)
 }
 
 /// The top of the card `rect`, kept in `viewport`.

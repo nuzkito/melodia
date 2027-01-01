@@ -6,8 +6,7 @@ use super::MusicApp;
 use super::player_state::PlayerState;
 use crate::backend::{AuthStatus, Command};
 
-/// The volume step of the keyboard shortcuts, in percent.
-const VOLUME_STEP: u8 = 10;
+const VOLUME_STEP_PERCENT: u8 = 10;
 
 /// «/» opened the search. Its text can arrive one frame later, and the box must not type it.
 #[derive(Default)]
@@ -78,12 +77,12 @@ fn change_volume(ctx: &Context, player: &PlayerState, actions: &mut Vec<Command>
     };
     if pressed(ctx, Modifiers::COMMAND, Key::ArrowUp) {
         actions.push(Command::SetVolume {
-            percent: volume.saturating_add(VOLUME_STEP).min(100),
+            percent: volume.saturating_add(VOLUME_STEP_PERCENT).min(100),
         });
     }
     if pressed(ctx, Modifiers::COMMAND, Key::ArrowDown) {
         actions.push(Command::SetVolume {
-            percent: volume.saturating_sub(VOLUME_STEP),
+            percent: volume.saturating_sub(VOLUME_STEP_PERCENT),
         });
     }
 }

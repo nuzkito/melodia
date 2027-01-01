@@ -19,7 +19,6 @@ const TITLE: &str = "Changelog";
 
 const SOURCE: &str = include_str!("../../CHANGELOG.md");
 
-/// A version of the changelog, with its release date.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     pub version: String,

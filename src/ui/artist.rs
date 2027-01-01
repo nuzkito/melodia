@@ -8,11 +8,11 @@ use egui::{
 };
 
 use super::album;
-use super::anim::{self, ROW_APPEAR_DELAY, ROW_APPEAR_DURATION, ease_out_cubic};
+use super::anim;
 use super::context_menu::{self, ContextMenu, Target};
 use super::detail::{self, DetailPanel, Opened, Placeholders};
 use super::dnd::{self, DragItem, DragOrigin};
-use super::textures::{Cover, THUMB_PX, TextureCache};
+use super::textures::{Cover, TextureCache};
 use super::theme;
 use super::widgets::{self, LIST_TITLE_HEIGHT};
 use crate::backend::Command;
@@ -28,7 +28,6 @@ fn request_key() -> Id {
     Id::unique("artist-request")
 }
 
-/// The text of the panel while it has no releases to list.
 const PLACEHOLDERS: Placeholders = Placeholders {
     error_id: "artist-error",
     failed: "The artist can't be shown",
@@ -90,7 +89,6 @@ pub fn take_request(ctx: &Context) -> Option<(String, String)> {
 #[derive(Default)]
 pub struct ArtistView {
     panel: DetailPanel<Artist>,
-    /// The menu of a release, which opens with a right click.
     menu: ContextMenu,
 }
 
@@ -205,7 +203,7 @@ fn release_list(
     let releases = &artist.releases;
 
     let elapsed = anim::elapsed_since(&ctx, open.arrived_at);
-    anim::keep_animating(&ctx, elapsed, ROW_APPEAR_DELAY * 10.0 + ROW_APPEAR_DURATION);
+    anim::keep_list_appearing(&ctx, elapsed);
     let scrolled = egui::ScrollArea::vertical()
         .id_salt(("artist-scroll", open.id.as_str()))
         .auto_shrink([false, false])
@@ -216,26 +214,12 @@ fn release_list(
                 Sense::hover(),
             );
             for (i, release) in releases.iter().enumerate() {
-                let appear = ease_out_cubic(anim::stagger(
-                    elapsed,
-                    i,
-                    ROW_APPEAR_DELAY,
-                    ROW_APPEAR_DURATION,
-                ));
-                let rect = Rect::from_min_size(
-                    pos2(
-                        area.left(),
-                        area.top() + i as f32 * RELEASE_HEIGHT + (1.0 - appear) * 14.0,
-                    ),
-                    vec2(width, RELEASE_HEIGHT),
-                );
+                let appear = anim::list_row_appear(elapsed, i);
+                let rect = widgets::appearing_row_rect(area, i as f32 * RELEASE_HEIGHT, appear);
                 if !ui.is_rect_visible(rect) {
                     continue;
                 }
-                let cover = release
-                    .cover
-                    .as_deref()
-                    .and_then(|url| textures.get(url, THUMB_PX, time));
+                let cover = textures.thumbnail(release.cover.as_deref(), time);
                 let row = card_row(
                     ui,
                     rect,
@@ -282,7 +266,6 @@ pub struct CardActions {
 
 #[derive(Clone, Copy)]
 pub struct CardStyle {
-    /// Fades the card in.
     pub alpha: f32,
     /// The user selected it with the keyboard from a different area (the search box). It looks
     /// like a row with the keyboard focus.
@@ -381,21 +364,12 @@ pub fn card_row(
     painter.galley(name_rect.min, name, theme::TEXT);
     painter.galley(sub_rect.min, sub, theme::TEXT_DIM);
 
-    // The point where the button went down. Thus the row stays under the pointer at the point
-    // where the user took it.
-    let drag_from = response
-        .drag_started()
-        .then(|| {
-            ctx.input(|i| i.pointer.press_origin())
-                .or(response.interact_pointer_pos())
-        })
-        .flatten();
     let menu_at = (!dragging && response.secondary_clicked())
         .then(|| ctx.input(|i| i.pointer.interact_pos()))
         .flatten();
     CardActions {
         clicked: response.clicked(),
-        drag_from,
+        drag_from: dnd::grab_point(&response),
         menu_at,
     }
 }

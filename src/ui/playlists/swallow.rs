@@ -5,11 +5,10 @@ use egui::{Color32, Context, Pos2, Rect, Ui, Vec2, pos2, vec2};
 use crate::ui::anim::{self, ease_in_out_cubic, ease_in_quad};
 use crate::ui::dnd::{DragItem, Dragged};
 use crate::ui::icons;
-use crate::ui::textures::{THUMB_PX, TextureCache};
+use crate::ui::textures::TextureCache;
 use crate::ui::widgets;
 
-/// The seconds for an item dropped on a folder to fly into it.
-const SWALLOW: f32 = 0.34;
+const SWALLOW_SECONDS: f32 = 0.34;
 
 #[derive(Default)]
 pub struct Swallow {
@@ -25,7 +24,6 @@ struct Flight {
     thumb: Thumb,
 }
 
-/// The cover of a dragged item.
 #[derive(Clone)]
 enum Thumb {
     Cover(Option<String>),
@@ -63,7 +61,7 @@ impl Swallow {
             return;
         };
         let ctx = ui.ctx();
-        let t = anim::elapsed_since(ctx, flight.since) / SWALLOW;
+        let t = anim::elapsed_since(ctx, flight.since) / SWALLOW_SECONDS;
         if t >= 1.0 {
             self.flight = None;
             return;
@@ -79,9 +77,7 @@ impl Swallow {
         match &flight.thumb {
             Thumb::Cover(url) => {
                 let time = ctx.input(|i| i.time);
-                let cover = url
-                    .as_deref()
-                    .and_then(|url| textures.get(url, THUMB_PX, time));
+                let cover = textures.thumbnail(url.as_deref(), time);
                 widgets::paint_playlist_cover(ui, rect, cover.as_ref(), alpha);
             }
             Thumb::Folder(color) => icons::folder_tile(ui.painter(), rect, *color, 0.0, alpha),

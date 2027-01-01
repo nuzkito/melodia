@@ -57,6 +57,11 @@ impl TextureCache {
         std::mem::take(&mut self.requests)
     }
 
+    /// The small cover of a row, as [`Self::get`]. `None` also when the item has no cover.
+    pub fn thumbnail(&mut self, url: Option<&str>, now: f64) -> Option<Cover> {
+        self.get(url?, THUMB_PX, now)
+    }
+
     /// Returns the cover if it is loaded. If not, it requests it.
     pub fn get(&mut self, url: &str, px: u32, now: f64) -> Option<Cover> {
         match self.slots.get_mut(url).and_then(|sizes| sizes.get_mut(&px)) {

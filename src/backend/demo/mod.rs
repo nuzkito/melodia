@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 pub use self::catalog::{DEMO_COVER_PREFIX, catalog};
 use self::catalog::{LIKED, START_QUEUE, START_TRACK};
-use self::devices::{LOCAL_DEVICE, PHONE_DEVICE, WEB_PLAYER_DEVICE};
+use self::devices::LOCAL_DEVICE;
 use self::playlists::{DEMO_USER, start_library};
 use super::Timings;
 use super::playlist_library::PlaylistLibrary;
@@ -65,12 +65,10 @@ struct Demo {
     /// As with Spotify, the next track becomes fixed in the last seconds of the current track
     /// (`QueueSnapshot::next_locked`).
     next_locked: bool,
-    /// «Play in this app» started (simulated: the demo has no audio).
-    web_player: bool,
+    web_player_started: bool,
     active_device: &'static str,
     /// What the phone plays while the music is there (see [`Away`]).
     away: Option<Away>,
-    /// The user's playlists and their tracks.
     playlists: Vec<(Playlist, Vec<Track>)>,
     /// The number of playlist edits received (see `Event::PlaylistTracks`). It never goes back
     /// to 0.
@@ -107,7 +105,7 @@ impl Demo {
             volume: 70,
             queue_edits: 0,
             next_locked: false,
-            web_player: false,
+            web_player_started: false,
             active_device: LOCAL_DEVICE,
             away: None,
             playlists: Vec::new(),
@@ -137,16 +135,7 @@ impl Demo {
             }
             Command::CancelLogin => self.emit_logged_out(),
             Command::LoadImage { url, max_px } => self.load_image(url, max_px),
-            Command::Logout => {
-                let queue_edits = self.queue_edits;
-                *self = Self::new(self.sink.clone(), self.timings);
-                self.queue_edits = queue_edits;
-                self.sink.send(Event::Playback(PlaybackSnapshot::idle()));
-                self.emit_queue();
-                self.sink.send(Event::PlayingElsewhere(None));
-                self.sink.send(Event::WebPlayer(WebPlayerStatus::Off));
-                self.emit_logged_out();
-            }
+            Command::Logout => self.logout(),
             _ if !self.logged_in => {}
             // As in the live backend, the app controls nothing on the phone.
             Command::Resume
@@ -162,24 +151,11 @@ impl Demo {
             | Command::QueueAlbum { .. }
                 if self.away.is_some() =>
             {
-                // The user played it from here: the music comes to this app, from the start.
-                self.away = None;
-                self.active_device = self.here_device();
-                self.sink.send(Event::PlayingElsewhere(None));
-                self.emit_devices();
+                self.leave_phone();
                 Box::pin(self.handle(command)).await;
             }
             Command::Search { query, offset } => self.search(query, offset),
-            Command::CheckLiked { uris } => {
-                let states = uris
-                    .into_iter()
-                    .map(|uri| {
-                        let liked = self.liked.contains(&uri);
-                        (uri, liked)
-                    })
-                    .collect();
-                self.sink.send(Event::LikedStates(states));
-            }
+            Command::CheckLiked { uris } => self.send_liked_states(uris),
             Command::SetLiked { track, liked } => {
                 if liked {
                     self.liked.insert(track.uri);
@@ -211,35 +187,23 @@ impl Demo {
                 self.emit_playback();
             }
             Command::PlayTrack { track } => {
-                self.play(PlayerAction::Play {
-                    tracks: vec![track],
-                    index: 0,
-                });
+                self.play_track(track);
                 self.emit_all();
             }
             Command::AddToQueue { track } if self.current.is_none() => {
-                self.play(PlayerAction::Play {
-                    tracks: vec![track],
-                    index: 0,
-                });
+                self.play_track(track);
                 self.emit_all();
             }
             Command::AddToQueue { track } => {
-                let edit = QueueEdit::Insert {
-                    index: self.next.len(),
-                    track,
-                };
-                self.apply_edit(&edit);
+                let index = self.next.len();
+                self.apply_edit(&QueueEdit::Insert { index, track });
                 self.emit_queue();
             }
             Command::EditQueue(edit) => {
                 self.queue_edits += 1;
                 match edit {
                     QueueEdit::Insert { track, .. } if self.current.is_none() => {
-                        self.play(PlayerAction::Play {
-                            tracks: vec![track],
-                            index: 0,
-                        });
+                        self.play_track(track);
                     }
                     edit => {
                         self.apply_edit(&edit);
@@ -247,53 +211,16 @@ impl Demo {
                 }
                 self.emit_all();
             }
-            Command::ClearQueue => {
-                self.queue_edits += 1;
-                self.history.clear();
-                self.current = None;
-                self.next.clear();
-                self.is_playing = false;
-                self.progress_ms = 0;
-                self.next_locked = false;
-                self.emit_all();
-            }
+            Command::ClearQueue => self.clear_queue(),
             Command::QueuePlaylist { playlist, index } => self.queue_playlist(&playlist.id, index),
             Command::EditPlaylist { playlist, edit } => self.edit_playlist(&playlist.id, &edit),
             Command::FindInPlaylist {
                 playlist,
                 index,
                 track,
-            } => {
-                let found = self.playlists.iter().any(|(p, tracks)| {
-                    p.id == playlist.id && tracks.iter().any(|t| t.uri == track.uri)
-                });
-                self.sink.send(Event::FoundInPlaylist {
-                    playlist,
-                    index,
-                    track,
-                    found,
-                });
-            }
+            } => self.find_in_playlist(playlist, index, track),
             Command::FindAlbumInPlaylist { playlist, id, name } => {
-                let tracks = self.album_tracks(&id);
-                let found = self
-                    .playlists
-                    .iter()
-                    .find(|(p, _)| p.id == playlist.id)
-                    .map(|(_, listed)| {
-                        tracks
-                            .iter()
-                            .filter(|track| listed.iter().any(|t| t.uri == track.uri))
-                            .map(|track| track.uri.clone())
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                self.sink.send(Event::FoundAlbumInPlaylist {
-                    playlist,
-                    name,
-                    tracks,
-                    found,
-                });
+                self.find_album_in_playlist(playlist, &id, name);
             }
             Command::LoadPlaylistTracks { playlist } => self.send_playlist_tracks(&playlist.id),
             Command::LoadAlbum { id } => self.send_album(id),
@@ -319,40 +246,34 @@ impl Demo {
                 self.volume = percent.min(100);
                 self.emit_playback();
             }
-            Command::TransferPlayback { device_id } => {
-                match self.devices().into_iter().find(|d| d.id == device_id) {
-                    Some(device) if device.id == PHONE_DEVICE => self.go_to_phone(),
-                    Some(device) => {
-                        self.active_device = if device.id == WEB_PLAYER_DEVICE {
-                            WEB_PLAYER_DEVICE
-                        } else {
-                            LOCAL_DEVICE
-                        };
-                        self.come_back();
-                        self.emit_devices();
-                        self.emit_playback();
-                    }
-                    None => {}
-                }
-            }
+            Command::TransferPlayback { device_id } => self.transfer_playback(&device_id),
             Command::RefreshDevices => self.emit_devices(),
-            Command::StartWebPlayer => {
-                if !self.web_player {
-                    self.sink.send(Event::WebPlayer(WebPlayerStatus::Starting));
-                    tokio::time::sleep(self.timings.demo_web_player).await;
-                    self.web_player = true;
-                    self.sink.send(Event::WebPlayer(WebPlayerStatus::Ready {
-                        device_id: WEB_PLAYER_DEVICE.into(),
-                    }));
-                }
-                self.active_device = WEB_PLAYER_DEVICE;
-                self.come_back();
-                self.emit_devices();
-                self.emit_playback();
-            }
+            Command::StartWebPlayer => self.start_web_player().await,
             // Its web player needs no permission.
             Command::ReauthorizeWebPlayer => {}
         }
+    }
+
+    fn logout(&mut self) {
+        let queue_edits = self.queue_edits;
+        *self = Self::new(self.sink.clone(), self.timings);
+        self.queue_edits = queue_edits;
+        self.sink.send(Event::Playback(PlaybackSnapshot::idle()));
+        self.emit_queue();
+        self.sink.send(Event::PlayingElsewhere(None));
+        self.sink.send(Event::WebPlayer(WebPlayerStatus::Off));
+        self.emit_logged_out();
+    }
+
+    fn send_liked_states(&self, uris: Vec<String>) {
+        let states = uris
+            .into_iter()
+            .map(|uri| {
+                let liked = self.liked.contains(&uri);
+                (uri, liked)
+            })
+            .collect();
+        self.sink.send(Event::LikedStates(states));
     }
 
     fn login(&mut self) {

@@ -44,12 +44,10 @@ impl Fixture {
             .collect()
     }
 
-    /// The name of the current track.
     pub(super) fn current(&self) -> Option<&str> {
         self.demo.current.as_ref().map(|track| track.name.as_str())
     }
 
-    /// The names of the upcoming tracks.
     pub(super) fn next(&self) -> Vec<&str> {
         self.demo
             .next

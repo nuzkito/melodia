@@ -10,7 +10,6 @@ use crate::model::{Playlist, PlaylistEdit, Track};
 use crate::spotify::{ApiError, SpotifyClient};
 use crate::util;
 
-/// The maximum number of tracks of a playlist that the playlist panel shows.
 const MAX_SHOWN_PLAYLIST_TRACKS: usize = 500;
 
 /// The user's playlists. Immediately after an edit, `GET /me/playlists` can show the count (or

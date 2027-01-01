@@ -51,7 +51,6 @@ impl PlayerState {
         }
     }
 
-    /// The user pauses or resumes.
     pub fn on_playing(&mut self, playing: bool) {
         if !self.has_track() {
             return;
@@ -70,7 +69,6 @@ impl PlayerState {
         }
     }
 
-    /// The user changes the volume.
     pub fn on_volume(&mut self, percent: u8) {
         if let Some(device) = &mut self.playback.device {
             device.volume_percent = Some(percent);

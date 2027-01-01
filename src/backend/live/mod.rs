@@ -132,7 +132,6 @@ struct LiveBackend {
     /// edits that it sent before.
     playlist_chain: Option<JoinHandle<()>>,
     mirrors: Mirrors,
-    /// The reads of the tracks that are in «Liked Songs».
     liked_checks: tokio::task::JoinSet<()>,
     /// The last change to «Liked Songs». Each change waits for the change before it. Thus quick
     /// likes and unlikes go to Spotify in order.
@@ -161,7 +160,6 @@ struct LiveBackend {
 
     /// Melodia decides the order of `upcoming`, and Spotify follows it.
     queue_owned: bool,
-    /// What Spotify plays next by itself (while Melodia owns the queue).
     plan: SpotifyPlan,
     /// The time to make sure that Spotify's next track is Melodia's.
     queue_check_at: Option<Instant>,
@@ -210,7 +208,6 @@ struct LiveBackend {
     /// music plays here again.
     elsewhere: Option<Device>,
 
-    /// «Play in this app».
     web_tx: PlayerEvents,
     /// The player page is open (or opens) in the window.
     web_open: bool,
@@ -219,8 +216,7 @@ struct LiveBackend {
     web_status: WebPlayerStatus,
     web_started_at: Option<Instant>,
     web_last_error: Option<String>,
-    /// Start the web player when the user logs in again.
-    web_after_login: bool,
+    start_web_player_after_login: bool,
     /// When the app opens: start the web player when Spotify tells what plays, and become the
     /// device if nothing plays on a different device.
     web_autostart: bool,
@@ -353,7 +349,7 @@ impl LiveBackend {
             web_status: WebPlayerStatus::Off,
             web_started_at: None,
             web_last_error: None,
-            web_after_login: false,
+            start_web_player_after_login: false,
             web_autostart: false,
             moving_here_until: None,
             devices_shown_until: None,
@@ -376,7 +372,7 @@ impl LiveBackend {
                 if let Some(task) = self.login_task.take() {
                     task.abort();
                 }
-                self.web_after_login = false;
+                self.start_web_player_after_login = false;
                 self.liked_after_login = None;
                 if self.api.is_some() {
                     // The user logs in again (for a new permission): keep the session.
@@ -411,7 +407,7 @@ impl LiveBackend {
                 self.start_web_player().await;
             }
             Command::ReauthorizeWebPlayer => {
-                self.web_after_login = true;
+                self.start_web_player_after_login = true;
                 self.start_login(None);
             }
             Command::AddToQueue { track } => self.add_to_queue(track).await,

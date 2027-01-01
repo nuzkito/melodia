@@ -4,13 +4,13 @@ use std::collections::HashMap;
 
 use egui::{Color32, CursorIcon, Id, Rect, Role, Sense, Ui, WidgetInfo, pos2};
 
-use super::TOOK_POP;
-use super::row::{RowActions, drag_start, row_background, row_text, thumb_rect};
+use super::TOOK_POP_SECONDS;
+use super::row::{RowActions, row_background, row_label, row_text, thumb_rect, title_color};
 use crate::model::{Folder, Playlist};
 use crate::ui::anim::{self, bump, lerp, lerp_color};
 use crate::ui::dnd;
 use crate::ui::icons;
-use crate::ui::textures::{THUMB_PX, TextureCache};
+use crate::ui::textures::TextureCache;
 use crate::ui::theme;
 use crate::ui::widgets;
 
@@ -31,20 +31,18 @@ pub fn folder_color(
         .first_playlist()
         .and_then(|id| playlists.get(id))
         .and_then(|playlist| playlist.cover.as_deref())
-        .and_then(|url| textures.get(url, THUMB_PX, time))
+        .and_then(|url| textures.thumbnail(Some(url), time))
         .and_then(|cover| cover.accent)
         .unwrap_or(theme::FOLDER_GRAY)
 }
 
 pub struct FolderRowState {
     /// A dragged playlist or folder is over it, and goes into it on a drop.
-    pub hot: bool,
+    pub is_drop_target: bool,
     /// The user drags a track to some position (a track cannot go into a folder).
     pub dragging_track: bool,
-    /// The open playlist is in it, at some level.
-    pub holds_selected: bool,
-    /// The user edits its name: the field is on its line in place of the name.
-    pub renaming: bool,
+    pub holds_open_playlist: bool,
+    pub name_is_edited: bool,
     /// The card of a folder that the app did not create yet: «New folder» under its name.
     pub is_new: bool,
     /// The progress of its fade-in (0..1).
@@ -74,18 +72,8 @@ pub fn folder_row(
     } else {
         folder.count_line()
     };
-    response.widget_info(|| {
-        WidgetInfo::labeled(
-            Role::Label,
-            true,
-            if folder.name.is_empty() {
-                // A new folder, before it has a name.
-                format!("{subtitle}, no name yet")
-            } else {
-                format!("{} — {}", folder.name, subtitle)
-            },
-        )
-    });
+    response
+        .widget_info(|| WidgetInfo::labeled(Role::Label, true, row_label(&folder.name, &subtitle)));
 
     let focused = response.has_focus();
     let hover = anim::tween_bool(
@@ -95,11 +83,12 @@ pub fn folder_row(
         0.18,
     );
     let focus = anim::tween_bool(&ctx, id.with("focus"), focused, 0.12);
-    let hot = anim::tween_bool(&ctx, id.with("target"), state.hot, 0.12);
+    let hot = anim::tween_bool(&ctx, id.with("target"), state.is_drop_target, 0.12);
     let dim = anim::tween_bool(&ctx, id.with("dim"), state.dragging_track, 0.2);
     let alpha = lerp(1.0, 0.35, dim) * state.appear;
     // Its bar is fainter than the bar of a playlist: the open item is in it.
-    let selected = 0.55 * anim::tween_bool(&ctx, id.with("selected"), state.holds_selected, 0.18);
+    let selected =
+        0.55 * anim::tween_bool(&ctx, id.with("selected"), state.holds_open_playlist, 0.18);
     // Its color fades in when the cover of that color loads.
     let tint = anim::tween(
         &ctx,
@@ -117,9 +106,9 @@ pub fn folder_row(
     // an item.
     let lid = (0.35 * hover).max(hot);
     let took = anim::since_trigger(&ctx, took_id(&folder.id), false);
-    anim::keep_animating(&ctx, took, TOOK_POP);
-    let pop = if took < TOOK_POP {
-        1.0 + 0.12 * bump(took / TOOK_POP)
+    anim::keep_animating(&ctx, took, TOOK_POP_SECONDS);
+    let pop = if took < TOOK_POP_SECONDS {
+        1.0 + 0.12 * bump(took / TOOK_POP_SECONDS)
     } else {
         1.0
     };
@@ -128,14 +117,6 @@ pub fn folder_row(
 
     let text_left = thumb_rect(rect).right() + widgets::ROW_TEXT_GAP;
     let text_width = (rect.right() - 34.0 - text_left).max(30.0);
-    let title_color = lerp_color(theme::TEXT, accent, 0.6 * hot);
-    // While the user changes the name, the layout includes the name but it is not visible. The
-    // field is on its line, above it.
-    let title_color = if state.renaming {
-        Color32::TRANSPARENT
-    } else {
-        title_color
-    };
     let title = row_text(
         ui,
         id,
@@ -145,10 +126,9 @@ pub fn folder_row(
         text_width,
         &folder.name,
         &subtitle,
-        title_color,
+        title_color(accent, hot, state.name_is_edited),
     );
-    // A chevron on hover: a click opens the folder.
-    if hover > 0.0 && !state.renaming {
+    if hover > 0.0 && !state.name_is_edited {
         icons::chevron(
             &painter,
             pos2(rect.right() - 18.0 + 3.0 * (1.0 - hover), rect.center().y),
@@ -166,7 +146,7 @@ pub fn folder_row(
         clicked: response.clicked(),
         menu_at,
         title,
-        drag_from: drag_start(&ctx, &response),
+        drag_from: dnd::grab_point(&response),
     }
 }
 

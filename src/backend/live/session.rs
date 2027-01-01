@@ -124,7 +124,6 @@ impl LiveBackend {
         tokio::spawn(async move {
             match user_profile(&api, &profile).await {
                 Ok(profile) => {
-                    // The answers that earlier sessions of this account saved.
                     let saved = tokio::task::spawn_blocking(move || {
                         response_cache::read_saved(&config_dir)
                     })
@@ -204,7 +203,7 @@ impl LiveBackend {
                 }
                 let client_id = self.config.client_id.clone().unwrap_or_default();
                 self.begin_session(session, client_id);
-                if std::mem::take(&mut self.web_after_login) {
+                if std::mem::take(&mut self.start_web_player_after_login) {
                     self.start_web_player().await;
                 }
                 if let Some((track, liked)) = self.liked_after_login.take() {
@@ -213,7 +212,7 @@ impl LiveBackend {
             }
             Err(error) => {
                 log::warn!("Login failed: {error}");
-                self.web_after_login = false;
+                self.start_web_player_after_login = false;
                 self.liked_after_login = None;
                 let message = capitalize(&error.to_string());
                 if self.api.is_some() {

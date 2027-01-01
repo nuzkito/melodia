@@ -6,18 +6,20 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use egui::{
-    Color32, Context, CursorIcon, Id, Key, OpenUrl, Pos2, Rect, Sense, Ui, UiBuilder, pos2, vec2,
+    Color32, Context, CursorIcon, Id, OpenUrl, Pos2, Rect, Sense, Ui, UiBuilder, pos2, vec2,
 };
 
-use super::anim::{self, ROW_APPEAR_DELAY, ROW_APPEAR_DURATION, ease_out_cubic};
+use super::anim;
 use super::context_menu::{self, Choice, ContextMenu, Target};
 use super::detail;
 use super::dnd::{self, DragItem, DragOrigin, Dragged};
 use super::icons;
+use super::name_field::{self, NameEdit};
 use super::queue_keys::QueueKeys;
-use super::textures::{THUMB_PX, TextureCache};
+use super::recent_adds::RecentAdds;
+use super::textures::TextureCache;
 use super::theme;
-use super::track_row::{ROW_HEIGHT, RowStyle, track_row};
+use super::track_row::{ROW_HEIGHT, RowActions, RowStyle, track_row};
 use super::widgets::{self, LIST_TITLE_HEIGHT};
 use crate::backend::{Command, PLAYLIST_NOT_READABLE};
 use crate::model::{PlaybackSnapshot, Playlist, PlaylistEdit, Track, find_near};
@@ -31,28 +33,22 @@ pub struct PlaylistTracksView {
     /// The tracks of the playlists that the user opened before (id → tracks). When the user opens
     /// one again, they show immediately while they load again.
     cache: HashMap<String, Vec<Track>>,
-    /// The tracks that the user recently added to the queue (uri → time), for the ✓ feedback.
-    added_at: HashMap<String, f64>,
+    recent_adds: RecentAdds,
 }
 
 struct OpenPlaylist {
     playlist: Playlist,
     tracks: Option<Vec<Track>>,
-    /// A request for the tracks is in progress.
     loading: bool,
     error: Option<String>,
-    /// The arrival time of the tracks, for the entrance animation.
     arrived_at: f64,
     /// A key for each track, for the animations of its row (a track can be in the playlist more
     /// than one time).
     keys: QueueKeys,
-    /// The drop slot was on the screen in the last frame.
-    slot_shown: bool,
+    slot_was_shown: bool,
     /// The new name that the user types, while the user edits the name.
     renaming: Option<String>,
-    /// The name field should get the focus when the click that opened it ends.
-    focus_rename: bool,
-    /// The menu of a track, which opens with a right click.
+    rename_needs_focus: bool,
     menu: ContextMenu,
 }
 
@@ -114,9 +110,9 @@ impl PlaylistTracksView {
             error,
             arrived_at: time,
             keys: QueueKeys::default(),
-            slot_shown: false,
+            slot_was_shown: false,
             renaming: None,
-            focus_rename: false,
+            rename_needs_focus: false,
             menu: ContextMenu::default(),
         });
     }
@@ -237,7 +233,7 @@ impl PlaylistTracksView {
     ) -> bool {
         let ctx = ui.ctx().clone();
         let time = ctx.input(|i| i.time);
-        self.added_at.retain(|_, at| time - *at < 2.0);
+        self.recent_adds.forget_old(time);
         // Esc during a name change only keeps the name as it was.
         if self
             .open
@@ -288,7 +284,7 @@ impl PlaylistTracksView {
             &mut list_ui,
             open,
             interactive,
-            &mut self.added_at,
+            &mut self.recent_adds,
             data,
             textures,
             actions,
@@ -299,7 +295,7 @@ impl PlaylistTracksView {
                 choice,
                 index,
                 track,
-                &mut self.added_at,
+                &mut self.recent_adds,
                 time,
                 actions,
             );
@@ -315,7 +311,7 @@ fn menu_choice(
     choice: Choice,
     index: usize,
     track: Track,
-    added_at: &mut HashMap<String, f64>,
+    recent_adds: &mut RecentAdds,
     time: f64,
     actions: &mut Vec<Command>,
 ) {
@@ -326,7 +322,7 @@ fn menu_choice(
         Choice::Play => actions.push(Command::PlayTrack { track }),
         Choice::PlayNext | Choice::PlayLast => {
             if choice == Choice::PlayLast {
-                added_at.insert(track.uri.clone(), time);
+                recent_adds.insert(&track.uri, time);
             }
             actions.extend(context_menu::command(choice, Target::Track(track)));
         }
@@ -370,9 +366,129 @@ fn accepted_drag(ctx: &Context, tracks: &[Track], editable: bool) -> Option<Drag
     })
 }
 
-/// The page of `playlist` in Spotify's web player.
 fn web_url(playlist: &Playlist) -> String {
     crate::model::web_link("playlist", &playlist.id)
+}
+
+/// What all the rows of one frame share.
+struct ListFrame<'a> {
+    tracks: &'a [Track],
+    /// The key of each track (see [`row_id`]).
+    keys: &'a [u64],
+    dragging: Option<&'a Dragging>,
+    over: bool,
+    slot: SlotState,
+    data: &'a PlaylistTracksData<'a>,
+    equalizer_motion: f32,
+    elapsed: f32,
+    time: f64,
+}
+
+/// The slot for the dragged track.
+struct SlotState {
+    id: Id,
+    alpha: f32,
+    just_appeared: bool,
+}
+
+impl SlotState {
+    fn new(ctx: &Context, shown: bool, was_shown: &mut bool) -> Self {
+        let id = Id::unique("playlist-drop-slot");
+        let was_shown = std::mem::replace(was_shown, shown);
+        Self {
+            id,
+            alpha: anim::tween_bool(ctx, id.with("alpha"), shown, 0.2),
+            just_appeared: shown && !was_shown,
+        }
+    }
+}
+
+impl ListFrame<'_> {
+    /// The index of the dragged track, if it is of this list.
+    fn lifted(&self) -> Option<usize> {
+        self.dragging.and_then(|d| d.from)
+    }
+
+    fn row_count(&self) -> usize {
+        let extra_slot = self.over && self.lifted().is_none();
+        self.tracks.len() + usize::from(extra_slot)
+    }
+
+    /// The position of the dragged track in `area`: before the first other track with its middle
+    /// below the middle of the floating copy.
+    fn drop_position(&self, area: Rect) -> Option<usize> {
+        let dragging = self.dragging.filter(|_| self.over)?;
+        let other_tracks = self.tracks.len() - usize::from(self.lifted().is_some());
+        let center = dragging.dragged.landing_y(dragging.pointer.y) - area.top();
+        let is_above_center = |i: &usize| center > (*i as f32 + 0.5) * ROW_HEIGHT;
+        Some((0..other_tracks).filter(is_above_center).count())
+    }
+
+    /// The rows in order. While the user drags a track of the list to a different area, the slot
+    /// stays at the old position of the track.
+    fn entries(&self, drop_to: Option<usize>) -> Vec<Entry> {
+        let lifted = self.lifted();
+        let mut entries: Vec<Entry> = (0..self.tracks.len())
+            .filter(|i| lifted != Some(*i))
+            .map(Entry::Track)
+            .collect();
+        if let Some(at) = drop_to.or(lifted) {
+            entries.insert(at, Entry::Slot);
+        }
+        entries
+    }
+
+    /// The rect of the row `entry` at `place`, and its opacity while it appears.
+    fn row_rect(&self, ctx: &Context, area: Rect, place: usize, entry: Entry) -> (Rect, f32) {
+        let y_id = self.entry_id(entry).with("y");
+        let target = place as f32 * ROW_HEIGHT;
+        if entry == Entry::Slot && self.slot.just_appeared {
+            anim::set_tween_value(ctx, y_id, target);
+        }
+        let offset = anim::tween(ctx, y_id, target, 0.32);
+        let appear = anim::list_row_appear(self.elapsed, place);
+        (widgets::appearing_row_rect(area, offset, appear), appear)
+    }
+
+    fn entry_id(&self, entry: Entry) -> Id {
+        match entry {
+            Entry::Track(index) => row_id(self.keys[index]),
+            Entry::Slot => self.slot.id,
+        }
+    }
+
+    fn track_row(
+        &self,
+        ui: &mut Ui,
+        (rect, alpha): (Rect, f32),
+        index: usize,
+        recent_adds: &RecentAdds,
+        menu: &ContextMenu,
+        textures: &mut TextureCache,
+    ) -> RowActions {
+        let track = &self.tracks[index];
+        let cover = textures.thumbnail(track.cover_small.as_deref(), self.time);
+        let style = RowStyle {
+            alpha,
+            current: self.data.playback.track_uri() == Some(track.uri.as_str()),
+            equalizer_motion: self.equalizer_motion,
+            added: recent_adds.seconds_since(ui.ctx(), &track.uri),
+            menu_open: menu.is_open_for(index),
+            ..RowStyle::addable(self.data.accent, self.time)
+        };
+        let id = row_id(self.keys[index]);
+        let row = track_row(ui, rect, id, track, cover.as_ref(), style);
+        if let Some(pointer) = row.drag_from {
+            dnd::start(
+                ui.ctx(),
+                DragItem::Track(track.clone()),
+                DragOrigin::PlaylistTracks(index),
+                rect,
+                pointer,
+            );
+        }
+        row
+    }
 }
 
 /// The tracks. If `interactive` (not in a fade-out) and the playlist is of the user, the user can
@@ -382,7 +498,7 @@ fn track_list(
     ui: &mut Ui,
     open: &mut OpenPlaylist,
     interactive: bool,
-    added_at: &mut HashMap<String, f64>,
+    recent_adds: &mut RecentAdds,
     data: &PlaylistTracksData<'_>,
     textures: &mut TextureCache,
     actions: &mut Vec<Command>,
@@ -391,235 +507,84 @@ fn track_list(
     let time = ctx.input(|i| i.time);
     let rect = ui.max_rect();
     let editable = interactive && open.playlist.editable;
-    // When a track is over an empty playlist, the list (with only the slot) replaces the empty
-    // state.
-    let empty_target = open.error.is_none()
-        && open.tracks.as_ref().is_some_and(Vec::is_empty)
-        && accepted_drag(&ctx, &[], editable)
-            .is_some_and(|d| d.from.is_none() && rect.contains(d.pointer));
-    let tracks = match (&open.tracks, &open.error) {
-        (_, Some(error)) => {
-            let bottom = widgets::empty_state(
-                ui,
-                rect,
-                Id::unique("playlist-tracks-error"),
-                "Its songs can't be shown",
-                error,
-                1.0,
-                |p, c, color| icons::music_note(p, c, 24.0, color),
-            );
-            // Spotify does not let the app list the playlist of a different user here, but its web
-            // player shows it.
-            if error == PLAYLIST_NOT_READABLE {
-                let button =
-                    Rect::from_center_size(pos2(rect.center().x, bottom + 36.0), vec2(190.0, 38.0));
-                let response = widgets::pill_button(
-                    ui,
-                    button,
-                    Id::unique("playlist-open-in-spotify"),
-                    "Open in Spotify",
-                    data.accent.gamma_multiply(0.22),
-                    theme::TEXT,
-                    true,
-                );
-                if response.clicked() {
-                    ctx.open_url(OpenUrl::new_tab(web_url(&open.playlist)));
-                }
-            }
-            return false;
-        }
-        (None, None) => {
-            widgets::skeleton_rows(ui, rect, time, 8);
-            return false;
-        }
-        (Some(tracks), None) if tracks.is_empty() && !empty_target => {
-            widgets::empty_state(
-                ui,
-                rect,
-                Id::unique("playlist-tracks-empty"),
-                "Empty playlist",
-                "Drag songs onto the playlist to add them.",
-                1.0,
-                |p, c, color| icons::music_note(p, c, 24.0, color),
-            );
-            return false;
-        }
-        (Some(tracks), None) => tracks,
-    };
-    let playlist = &open.playlist;
+    if show_placeholder(ui, rect, open, editable, data.accent) {
+        return false;
+    }
+    let tracks = open.tracks.as_deref().unwrap_or_default();
     let keys = open
         .keys
         .update(tracks.iter().map(|t| t.uri.as_str()), time)
         .to_vec();
-
     let dragging = accepted_drag(&ctx, tracks, editable);
     let over = dragging.as_ref().is_some_and(|d| rect.contains(d.pointer));
-    let from = dragging.as_ref().and_then(|d| d.from);
-    // The slot opens where the track would go. While the user drags a track of the list to a
-    // different area, the slot stays at the old position of the track. A track from a different
-    // area opens it only while it is over the list.
-    let slot_shown = from.is_some() || over;
-    let slot_id = Id::unique("playlist-drop-slot");
-    let slot_alpha = anim::tween_bool(&ctx, slot_id.with("alpha"), slot_shown, 0.2);
-    let slot_appeared = slot_shown && !open.slot_shown;
-    open.slot_shown = slot_shown;
-
-    let current_uri = data.playback.track_uri();
-    let playing = anim::tween_bool(
-        &ctx,
-        Id::unique("playlist-tracks-playing"),
-        data.playback.is_playing,
-        0.4,
-    );
+    let moves_own_track = dragging.as_ref().is_some_and(|d| d.from.is_some());
     let elapsed = anim::elapsed_since(&ctx, open.arrived_at);
-    anim::keep_animating(&ctx, elapsed, ROW_APPEAR_DELAY * 10.0 + ROW_APPEAR_DURATION);
+    anim::keep_list_appearing(&ctx, elapsed);
+    let frame = ListFrame {
+        tracks,
+        keys: &keys,
+        dragging: dragging.as_ref(),
+        over,
+        slot: SlotState::new(&ctx, moves_own_track || over, &mut open.slot_was_shown),
+        data,
+        equalizer_motion: anim::tween_bool(
+            &ctx,
+            Id::unique("playlist-tracks-playing"),
+            data.playback.is_playing,
+            0.4,
+        ),
+        elapsed,
+        time,
+    };
+
     let mut play = None;
     let mut add = None;
     let mut menu_at = None;
     let scrolled = egui::ScrollArea::vertical()
-        .id_salt(("playlist-tracks-scroll", playlist.id.as_str()))
+        .id_salt(("playlist-tracks-scroll", open.playlist.id.as_str()))
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            let width = ui.available_width();
-            // One more row while a track from a different area opens a slot.
-            let rows = tracks.len() + usize::from(over && from.is_none());
-            let (area, _) =
-                ui.allocate_exact_size(vec2(width, rows as f32 * ROW_HEIGHT + 8.0), Sense::hover());
-
-            // The position of the dragged track: before the first other track with its middle below
-            // the middle of the floating copy.
-            let others = tracks.len() - usize::from(from.is_some());
-            let drop_to = dragging.as_ref().filter(|_| over).map(|d| {
-                let center = d.dragged.landing_y(d.pointer.y) - area.top();
-                (0..others)
-                    .filter(|i| center > (*i as f32 + 0.5) * ROW_HEIGHT)
-                    .count()
-            });
-            let mut entries: Vec<Entry> = (0..tracks.len())
-                .filter(|i| from != Some(*i))
-                .map(Entry::Track)
-                .collect();
-            if let Some(at) = drop_to.or(from) {
-                entries.insert(at, Entry::Slot);
+            let size = vec2(
+                ui.available_width(),
+                frame.row_count() as f32 * ROW_HEIGHT + 8.0,
+            );
+            let (area, _) = ui.allocate_exact_size(size, Sense::hover());
+            let drop_to = frame.drop_position(area);
+            if let Some(dragging) = frame.dragging.filter(|_| over) {
+                dnd::autoscroll(ui, area, dragging.pointer.y);
             }
-
-            if let Some(d) = dragging.as_ref().filter(|_| over) {
-                dnd::autoscroll(ui, area, d.pointer.y);
-                if let Some(to) = drop_to
-                    && dnd::released(&ctx)
-                    && dnd::take(&ctx).is_some()
-                {
-                    let key = match (d.from, d.dragged.track()) {
-                        (Some(from), _) if from == to => Some(keys[from]),
-                        (Some(from), _) => {
-                            actions.push(Command::EditPlaylist {
-                                playlist: playlist.clone(),
-                                edit: PlaylistEdit::Move {
-                                    from,
-                                    to,
-                                    uri: tracks[from].uri.clone(),
-                                },
-                            });
-                            open.keys.moved(from, to, time)
-                        }
-                        (None, Some(track)) => {
-                            actions.push(Command::EditPlaylist {
-                                playlist: playlist.clone(),
-                                edit: PlaylistEdit::Insert {
-                                    index: Some(to),
-                                    track: track.clone(),
-                                },
-                            });
-                            Some(open.keys.inserted(to, &track.uri, time))
-                        }
-                        (None, None) => None,
-                    };
-                    // It glides from the drop point to its position.
-                    if let Some(key) = key {
-                        dnd::glide_from_drop(
-                            &ctx,
-                            row_id(key),
-                            d.dragged.top(d.pointer.y) - area.top(),
-                        );
-                    }
-                }
-            }
-
-            for (place, entry) in entries.iter().enumerate() {
-                let target = place as f32 * ROW_HEIGHT;
-                let (id, index) = match entry {
-                    Entry::Track(index) => (row_id(keys[*index]), Some(*index)),
-                    Entry::Slot => (slot_id, None),
-                };
-                if *entry == Entry::Slot && slot_appeared {
-                    anim::set_tween_value(&ctx, id.with("y"), target);
-                }
-                let offset = anim::tween(&ctx, id.with("y"), target, 0.32);
-                let appear = ease_out_cubic(anim::stagger(
-                    elapsed,
-                    place,
-                    ROW_APPEAR_DELAY,
-                    ROW_APPEAR_DURATION,
-                ));
-                let rect = Rect::from_min_size(
-                    pos2(area.left(), area.top() + offset + (1.0 - appear) * 14.0),
-                    vec2(width, ROW_HEIGHT),
+            if let Some(to) = drop_to {
+                drop_track(
+                    &ctx,
+                    &frame,
+                    to,
+                    area,
+                    &open.playlist,
+                    &mut open.keys,
+                    actions,
                 );
+            }
+
+            for (place, entry) in frame.entries(drop_to).into_iter().enumerate() {
+                let (rect, appear) = frame.row_rect(&ctx, area, place, entry);
                 if !ui.is_rect_visible(rect) {
                     continue;
                 }
-                let Some(i) = index else {
-                    dnd::drop_slot(ui, rect, slot_id, over, slot_alpha, data.accent);
+                let Entry::Track(index) = entry else {
+                    let slot = &frame.slot;
+                    dnd::drop_slot(ui, rect, slot.id, over, slot.alpha, data.accent);
                     continue;
                 };
-                let track = &tracks[i];
-                let cover = track
-                    .cover_small
-                    .as_deref()
-                    .and_then(|url| textures.get(url, THUMB_PX, time));
-                let added = added_at
-                    .get(&track.uri)
-                    .map(|at| anim::elapsed_since(&ctx, *at));
-                let row = track_row(
-                    ui,
-                    rect,
-                    id,
-                    track,
-                    cover.as_ref(),
-                    RowStyle {
-                        alpha: appear,
-                        current: current_uri == Some(track.uri.as_str()),
-                        playing,
-                        pause_button: false,
-                        draggable: true,
-                        can_add: true,
-                        // The user removes it from its menu (right click), not with a ✕.
-                        remove_from: None,
-                        locked: false,
-                        added,
-                        highlighted: false,
-                        menu_open: open.menu.is_open_for(i),
-                        accent: data.accent,
-                        time,
-                    },
-                );
+                let row =
+                    frame.track_row(ui, (rect, appear), index, recent_adds, &open.menu, textures);
                 if row.play {
-                    play = Some(track.clone());
-                }
-                if let Some(pos) = row.menu_at {
-                    menu_at = Some((i, pos));
+                    play = Some(index);
                 }
                 if row.add {
-                    add = Some(track.clone());
+                    add = Some(index);
                 }
-                if let Some(pointer) = row.drag_from {
-                    dnd::start(
-                        &ctx,
-                        DragItem::Track(track.clone()),
-                        DragOrigin::PlaylistTracks(i),
-                        rect,
-                        pointer,
-                    );
+                if let Some(pos) = row.menu_at {
+                    menu_at = Some((index, pos));
                 }
             }
         });
@@ -628,14 +593,131 @@ fn track_list(
         let target = Target::Track(tracks[index].clone());
         open.menu.open(&ctx, target, index, pos, editable);
     }
-    if let Some(track) = play {
+    if let Some(index) = play {
+        let track = tracks[index].clone();
         actions.push(Command::PlayTrack { track });
     }
-    if let Some(track) = add {
-        added_at.insert(track.uri.clone(), time);
+    if let Some(index) = add {
+        let track = tracks[index].clone();
+        recent_adds.insert(&track.uri, time);
         actions.push(Command::AddToQueue { track });
     }
     over
+}
+
+/// If the playlist has no tracks to list, shows why (or that they load) and returns true. An empty
+/// playlist has a list, with only the slot, while a track is over it.
+fn show_placeholder(
+    ui: &mut Ui,
+    rect: Rect,
+    open: &OpenPlaylist,
+    editable: bool,
+    accent: Color32,
+) -> bool {
+    if let Some(error) = &open.error {
+        show_error(ui, rect, error, &open.playlist, accent);
+        return true;
+    }
+    let Some(tracks) = &open.tracks else {
+        let time = ui.input(|i| i.time);
+        widgets::skeleton_rows(ui, rect, time, 8);
+        return true;
+    };
+    let receives_track = || {
+        accepted_drag(ui.ctx(), &[], editable)
+            .is_some_and(|d| d.from.is_none() && rect.contains(d.pointer))
+    };
+    if !tracks.is_empty() || receives_track() {
+        return false;
+    }
+    widgets::empty_state(
+        ui,
+        rect,
+        Id::unique("playlist-tracks-empty"),
+        "Empty playlist",
+        "Drag songs onto the playlist to add them.",
+        1.0,
+        |p, c, color| icons::music_note(p, c, 24.0, color),
+    );
+    true
+}
+
+fn show_error(ui: &mut Ui, rect: Rect, error: &str, playlist: &Playlist, accent: Color32) {
+    let bottom = widgets::empty_state(
+        ui,
+        rect,
+        Id::unique("playlist-tracks-error"),
+        "Its songs can't be shown",
+        error,
+        1.0,
+        |p, c, color| icons::music_note(p, c, 24.0, color),
+    );
+    // Spotify does not let the app list the playlist of a different user here, but its web player
+    // shows it.
+    if error == PLAYLIST_NOT_READABLE {
+        let button =
+            Rect::from_center_size(pos2(rect.center().x, bottom + 36.0), vec2(190.0, 38.0));
+        let response = widgets::pill_button(
+            ui,
+            button,
+            Id::unique("playlist-open-in-spotify"),
+            "Open in Spotify",
+            accent.gamma_multiply(0.22),
+            theme::TEXT,
+            true,
+        );
+        if response.clicked() {
+            ui.ctx().open_url(OpenUrl::new_tab(web_url(playlist)));
+        }
+    }
+}
+
+/// If the user drops the dragged track in this frame, it goes to the position `to`, and its row
+/// glides there from the drop point.
+fn drop_track(
+    ctx: &Context,
+    frame: &ListFrame<'_>,
+    to: usize,
+    area: Rect,
+    playlist: &Playlist,
+    keys: &mut QueueKeys,
+    actions: &mut Vec<Command>,
+) {
+    let Some(Dragging {
+        dragged,
+        pointer,
+        from,
+    }) = frame.dragging
+    else {
+        return;
+    };
+    if !dnd::released(ctx) || dnd::take(ctx).is_none() {
+        return;
+    }
+    let (edit, key) = match (*from, dragged.track()) {
+        (Some(from), _) if from == to => (None, Some(frame.keys[from])),
+        (Some(from), _) => {
+            let uri = frame.tracks[from].uri.clone();
+            let edit = PlaylistEdit::Move { from, to, uri };
+            (Some(edit), keys.moved(from, to, frame.time))
+        }
+        (None, Some(track)) => {
+            let edit = PlaylistEdit::Insert {
+                index: Some(to),
+                track: track.clone(),
+            };
+            let key = keys.inserted(to, &track.uri, frame.time);
+            (Some(edit), Some(key))
+        }
+        (None, None) => (None, None),
+    };
+    actions.extend(edit.map(|edit| Command::EditPlaylist {
+        playlist: playlist.clone(),
+        edit,
+    }));
+    if let Some(key) = key {
+        dnd::glide_from_drop(ctx, row_id(key), dragged.top(pointer.y) - area.top());
+    }
 }
 
 /// The size of the pencil next to the name of a playlist that the user can rename, and the gap
@@ -644,10 +726,7 @@ const PENCIL_SIZE: f32 = 16.0;
 const PENCIL_GAP: f32 = 8.0;
 
 /// The name of the playlist, its owner (if it is not of the user) and the total duration of its
-/// tracks. Esc or a second click on
-/// it in the sidebar closes it. If `interactive` (not in a fade-out), a double click on the name
-/// of a playlist of the user changes the name into a field to rename it. A click on the pencil
-/// next to the name on hover does the same.
+/// tracks. If `interactive` (not in a fade-out), the user can rename a playlist of their own.
 fn header_row(
     ui: &mut Ui,
     rect: Rect,
@@ -660,85 +739,17 @@ fn header_row(
     let refreshing = open.loading && open.tracks.is_some();
     let dots_width = if refreshing { 26.0 } else { 0.0 };
     let title_right = rect.right() - dots_width;
-    let title_id = Id::unique("playlist-tracks-title");
-    if interactive && open.playlist.editable && open.renaming.is_some() {
+    let renamable = interactive && open.playlist.editable;
+    if renamable && open.renaming.is_some() {
         rename_field(ui, rect, title_right, open, accent, actions);
     } else {
-        let playlist = &open.playlist;
-        let owner = (!playlist.editable).then(|| format!("By {}", playlist.owner));
-        let detail = owner
-            .into_iter()
-            .chain(
-                open.tracks
-                    .as_deref()
-                    .and_then(|tracks| total_duration(tracks, playlist.total)),
-            )
-            .collect::<Vec<_>>()
-            .join(" · ");
-        let renamable = interactive && playlist.editable;
-        // Space for the pencil, so that a long name never goes under it.
-        let pencil_room = if renamable {
-            PENCIL_GAP + PENCIL_SIZE
-        } else {
-            0.0
-        };
-        let title = widgets::list_title_with_room(
-            ui,
-            rect,
-            title_id,
-            &playlist.name,
-            &format!("Songs in “{}”", playlist.name),
-            &detail,
-            title_right,
-            pencil_room,
-        );
-        if renamable {
-            let pencil = Rect::from_center_size(
-                pos2(
-                    title.right() + PENCIL_GAP + PENCIL_SIZE / 2.0,
-                    title.center().y + 1.0,
-                ),
-                vec2(PENCIL_SIZE, PENCIL_SIZE),
-            );
-            let name_response = ui
-                .interact(title, title_id.with("rename"), Sense::CLICK) // pointer only
-                .on_hover_cursor(CursorIcon::Text)
-                .on_hover_text("Double-click to rename");
-            let pencil_response = ui
-                .interact(pencil, title_id.with("pencil"), Sense::CLICK) // pointer only
-                .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text("Rename");
-            // The pencil shows only while the pointer is over the name or the pencil. Thus the
-            // user knows that the name is editable.
-            let hovered = name_response.hovered() || pencil_response.hovered();
-            let shown = anim::tween_bool(ui.ctx(), title_id.with("pencil-shown"), hovered, 0.15);
-            if shown > 0.0 {
-                let color = if pencil_response.hovered() {
-                    theme::TEXT
-                } else {
-                    theme::TEXT_FAINT
-                };
-                icons::pencil(
-                    ui.painter(),
-                    pencil.center(),
-                    PENCIL_SIZE,
-                    color.gamma_multiply(shown),
-                );
-                widgets::a11y_label(ui, pencil, title_id.with("pencil-label"), "Rename playlist");
-            }
-            // egui counts a click just before (on the playlist, to open it) as part of a triple
-            // click.
-            if name_response.double_clicked()
-                || name_response.triple_clicked()
-                || pencil_response.clicked()
-            {
-                open.renaming = Some(playlist.name.clone());
-                open.focus_rename = true;
-            }
+        let title = playlist_title(ui, rect, title_right, open, renamable);
+        if renamable && rename_requested(ui, title) {
+            open.renaming = Some(open.playlist.name.clone());
+            open.rename_needs_focus = true;
         }
     }
     if refreshing {
-        // While they load again, a few dots show next to the count.
         icons::loading_dots(
             ui.painter(),
             pos2(rect.right() - 8.0, rect.center().y - 1.0),
@@ -748,6 +759,79 @@ fn header_row(
         );
         anim::request_frame(ui.ctx());
     }
+}
+
+fn title_id() -> Id {
+    Id::unique("playlist-tracks-title")
+}
+
+/// Returns the rect of the name. If `renamable`, a long name leaves space for the pencil.
+fn playlist_title(ui: &Ui, rect: Rect, right: f32, open: &OpenPlaylist, renamable: bool) -> Rect {
+    let playlist = &open.playlist;
+    let owner = (!playlist.editable).then(|| format!("By {}", playlist.owner));
+    let duration = open
+        .tracks
+        .as_deref()
+        .and_then(|tracks| total_duration(tracks, playlist.total));
+    let detail = owner
+        .into_iter()
+        .chain(duration)
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let pencil_room = if renamable {
+        PENCIL_GAP + PENCIL_SIZE
+    } else {
+        0.0
+    };
+    widgets::list_title_with_room(
+        ui,
+        rect,
+        title_id(),
+        &playlist.name,
+        &format!("Songs in “{}”", playlist.name),
+        &detail,
+        right,
+        pencil_room,
+    )
+}
+
+/// The user double-clicked the name (in `title`) or clicked the pencil next to it. The pencil
+/// shows only on hover, to tell that the name is editable.
+fn rename_requested(ui: &Ui, title: Rect) -> bool {
+    let id = title_id();
+    let pencil = Rect::from_center_size(
+        pos2(
+            title.right() + PENCIL_GAP + PENCIL_SIZE / 2.0,
+            title.center().y + 1.0,
+        ),
+        vec2(PENCIL_SIZE, PENCIL_SIZE),
+    );
+    let name_response = ui
+        .interact(title, id.with("rename"), Sense::CLICK) // pointer only
+        .on_hover_cursor(CursorIcon::Text)
+        .on_hover_text("Double-click to rename");
+    let pencil_response = ui
+        .interact(pencil, id.with("pencil"), Sense::CLICK) // pointer only
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text("Rename");
+    let hovered = name_response.hovered() || pencil_response.hovered();
+    let shown = anim::tween_bool(ui.ctx(), id.with("pencil-shown"), hovered, 0.15);
+    if shown > 0.0 {
+        let color = if pencil_response.hovered() {
+            theme::TEXT
+        } else {
+            theme::TEXT_FAINT
+        };
+        icons::pencil(
+            ui.painter(),
+            pencil.center(),
+            PENCIL_SIZE,
+            color.gamma_multiply(shown),
+        );
+        widgets::a11y_label(ui, pencil, id.with("pencil-label"), "Rename playlist");
+    }
+    // egui counts a click just before (on the playlist, to open it) as part of a triple click.
+    name_response.double_clicked() || name_response.triple_clicked() || pencil_response.clicked()
 }
 
 /// The sum of the durations of `tracks`, for the title row. `None` if there are no tracks. If the
@@ -778,25 +862,8 @@ fn rename_field(
         return;
     };
     let id = Id::unique("playlist-rename");
-    // If the field asks for the focus during the click, egui removes it again.
-    let clicking = ui.input(|i| i.pointer.any_pressed() || i.pointer.any_released());
-    if open.focus_rename && !clicking {
-        open.focus_rename = false;
-        ui.memory_mut(|m| {
-            m.request_focus(id);
-        });
-        // Select the full name, so that the user can type a new name in its place.
-        let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
-        state
-            .cursor
-            .set_char_range(Some(egui::text::CCursorRange::two(
-                egui::text::CCursor::default(),
-                egui::text::CCursor::new(name.chars().count()),
-            )));
-        state.store(ui.ctx(), id);
-        ui.ctx().request_repaint();
-    } else if open.focus_rename {
-        ui.ctx().request_repaint();
+    if open.rename_needs_focus {
+        open.rename_needs_focus = !name_field::focus_and_select_all(ui, id, name);
     }
     // Its text is at the position of the name, with the same alignment.
     let field = Rect::from_min_max(
@@ -813,40 +880,29 @@ fn rename_field(
         widgets::FieldStyle::Boxed,
         accent,
     );
-    let enter = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-    let escape =
-        (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(Key::Escape));
     let valid = !name.trim().is_empty();
-    let accept = widgets::icon_button(
+    let accept_clicked = name_field::accept_name_button(
         ui,
+        id,
         pos2(field.right() - 19.0, field.center().y),
-        28.0,
-        id.with("accept"),
+        (28.0, 16.0),
         "Save name",
         valid,
-        |painter, center, color| {
-            let color = if valid {
-                accent
-            } else {
-                color.gamma_multiply(0.5)
-            };
-            icons::plus_to_check(painter, center, 16.0, 1.0, color);
-        },
+        accent,
     );
-    if escape {
-        open.renaming = None;
-    } else if enter && !valid {
-        // There is no name yet: continue to type.
-        ui.memory_mut(|m| m.request_focus(id));
-    } else if response.lost_focus() || accept.clicked() {
-        let name = name.trim().to_owned();
-        if valid && name != open.playlist.name {
-            actions.push(Command::RenamePlaylist {
-                playlist: open.playlist.clone(),
-                name,
-            });
+    match NameEdit::read(ui, &response, !valid, accept_clicked) {
+        NameEdit::Continue => {}
+        NameEdit::Cancel => open.renaming = None,
+        NameEdit::Accept => {
+            let name = name.trim().to_owned();
+            if valid && name != open.playlist.name {
+                actions.push(Command::RenamePlaylist {
+                    playlist: open.playlist.clone(),
+                    name,
+                });
+            }
+            open.renaming = None;
         }
-        open.renaming = None;
     }
 }
 

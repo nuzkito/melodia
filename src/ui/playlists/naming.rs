@@ -1,18 +1,17 @@
 //! The name that the user edits in the sidebar: the new name of a folder, in its row, or the name
 //! of a new playlist or folder, in a card at the top of the level.
 
-use egui::{Color32, Context, Id, Key, Rect, Ui, UiBuilder, pos2};
+use egui::{Color32, Context, Id, Rect, Ui, UiBuilder, pos2};
 
 use super::folder_row::{FolderRowState, folder_row};
 use super::playlist_row::{RowState, new_playlist, playlist_row};
 use super::row::{row_card, thumb_rect};
 use crate::model::Folder;
 use crate::ui::anim::{self, ease_out_cubic};
-use crate::ui::icons;
+use crate::ui::name_field::{self, NameEdit};
 use crate::ui::theme;
 use crate::ui::widgets;
 
-/// The height of the field that replaces a name.
 const RENAME_FIELD_HEIGHT: f32 = 22.0;
 /// The seconds for the rows to make space for the card of a new item (or to close the gap that it
 /// leaves)…
@@ -27,7 +26,6 @@ pub struct NameEditor {
     naming: Option<Naming>,
 }
 
-/// The name that the user accepted.
 #[derive(Debug, PartialEq)]
 pub enum Named {
     Folder { id: String, name: String },
@@ -44,6 +42,32 @@ enum Subject {
     NewFolder,
     /// …or a new playlist. Their card shows at the top of the level until the app creates it.
     NewPlaylist,
+}
+
+impl Subject {
+    /// The id of the name field, its accessible label, the label of its ✓ and its hint.
+    fn field_texts(&self) -> (Id, &'static str, &'static str, &'static str) {
+        match self {
+            Self::Folder(_) => (
+                Id::unique("folder-rename"),
+                "New name of the folder",
+                "Rename folder",
+                "Folder name",
+            ),
+            Self::NewFolder => (
+                Id::unique("folder-new-name"),
+                "Name of the new folder",
+                "Create folder",
+                "Folder name",
+            ),
+            Self::NewPlaylist => (
+                Id::unique("new-playlist-name"),
+                "Name of the new playlist",
+                "Create playlist",
+                "Playlist name",
+            ),
+        }
+    }
 }
 
 /// The name that the user edits in a row: the name of a folder, or of a new item.
@@ -211,13 +235,13 @@ impl NameEditor {
         let closing = naming.closing.is_some();
         let title = if naming.subject == Subject::NewPlaylist {
             let state = RowState {
-                target: false,
+                is_drop_target: false,
                 dragging_track: false,
-                selected: false,
+                shows_tracks: false,
                 added: None,
                 appear,
-                new: true,
-                naming: true,
+                is_new: true,
+                name_is_edited: true,
                 menu_open: false,
             };
             let playlist = new_playlist(&naming.name);
@@ -229,10 +253,10 @@ impl NameEditor {
                 items: Vec::new(),
             };
             let state = FolderRowState {
-                hot: false,
+                is_drop_target: false,
                 dragging_track: false,
-                holds_selected: false,
-                renaming: true,
+                holds_open_playlist: false,
+                name_is_edited: true,
                 is_new: true,
                 appear,
             };
@@ -261,47 +285,11 @@ impl NameEditor {
         accent: Color32,
     ) -> Option<Named> {
         let renaming = self.naming.as_mut()?;
-        // A new card that fades out shows only its field.
-        let closing = renaming.closing.is_some();
+        let fading_out = renaming.closing.is_some();
         let subject = renaming.subject.clone();
-        let (id, label, accept_label, hint) = match subject {
-            Subject::Folder(_) => (
-                Id::unique("folder-rename"),
-                "New name of the folder",
-                "Rename folder",
-                "Folder name",
-            ),
-            Subject::NewFolder => (
-                Id::unique("folder-new-name"),
-                "Name of the new folder",
-                "Create folder",
-                "Folder name",
-            ),
-            Subject::NewPlaylist => (
-                Id::unique("new-playlist-name"),
-                "Name of the new playlist",
-                "Create playlist",
-                "Playlist name",
-            ),
-        };
-        // If the field asks for the focus during the click, egui removes it again.
-        let clicking = ui.input(|i| i.pointer.any_pressed() || i.pointer.any_released());
-        // (When the user drops a new card, its focus request stops.)
-        if renaming.focus && !clicking {
-            renaming.focus = false;
-            ui.memory_mut(|m| m.request_focus(id));
-            // Select the full name, so that the user can type a new name in its place.
-            let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
-            state
-                .cursor
-                .set_char_range(Some(egui::text::CCursorRange::two(
-                    egui::text::CCursor::default(),
-                    egui::text::CCursor::new(renaming.name.chars().count()),
-                )));
-            state.store(ui.ctx(), id);
-            ui.ctx().request_repaint();
-        } else if renaming.focus {
-            ui.ctx().request_repaint();
+        let (id, label, accept_label, hint) = subject.field_texts();
+        if renaming.focus {
+            renaming.focus = !name_field::focus_and_select_all(ui, id, &renaming.name);
         }
         // The distance from the tile and the card's right edge is the same as the distance from
         // the tile to its left edge. Its text starts at the position of the name.
@@ -327,55 +315,47 @@ impl NameEditor {
             widgets::FieldStyle::Compact,
             accent,
         );
-        let enter = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-        let escape = (response.has_focus() || response.lost_focus())
-            && ui.input(|i| i.key_pressed(Key::Escape));
-        let valid = !renaming.name.trim().is_empty();
-        let accept = widgets::icon_button(
+        let name = renaming.name.trim().to_owned();
+        let valid = !name.is_empty();
+        let accept_clicked = name_field::accept_name_button(
             ui,
+            id,
             pos2(field.right() - 12.0, field.center().y),
-            20.0,
-            id.with("accept"),
+            (20.0, 13.0),
             accept_label,
             valid,
-            |painter, center, color| {
-                let color = if valid {
-                    accent
-                } else {
-                    color.gamma_multiply(0.5)
-                };
-                icons::plus_to_check(painter, center, 13.0, 1.0, color);
-            },
+            accent,
         );
-        if closing {
+        if fading_out {
             return None;
         }
-        if escape {
-            self.cancel(ui.ctx());
-        } else if enter && !valid {
-            // There is no name yet: continue to type.
-            ui.memory_mut(|m| m.request_focus(id));
-        } else if response.lost_focus() || accept.clicked() {
-            let name = renaming.name.trim().to_owned();
-            // There is no name: the folder keeps its name, or the new item goes away.
-            if !valid {
-                self.cancel(ui.ctx());
-                return None;
+        match NameEdit::read(ui, &response, !valid, accept_clicked) {
+            NameEdit::Continue => None,
+            NameEdit::Accept if valid => {
+                self.naming = None;
+                accepted_name(subject, folder, name)
             }
-            self.naming = None;
-            return match (subject, folder) {
-                (Subject::Folder(_), Some(folder)) => {
-                    (name != folder.name).then(|| Named::Folder {
-                        id: folder.id.clone(),
-                        name,
-                    })
-                }
-                (Subject::Folder(_), None) => None,
-                (Subject::NewFolder, _) => Some(Named::NewFolder(name)),
-                (Subject::NewPlaylist, _) => Some(Named::NewPlaylist(name)),
-            };
+            NameEdit::Accept | NameEdit::Cancel => {
+                self.cancel(ui.ctx());
+                None
+            }
         }
-        None
+    }
+}
+
+/// The change that the new `name` makes, if it makes one.
+fn accepted_name(subject: Subject, folder: Option<&Folder>, name: String) -> Option<Named> {
+    match subject {
+        Subject::NewFolder => Some(Named::NewFolder(name)),
+        Subject::NewPlaylist => Some(Named::NewPlaylist(name)),
+        Subject::Folder(_) => {
+            folder
+                .filter(|folder| folder.name != name)
+                .map(|folder| Named::Folder {
+                    id: folder.id.clone(),
+                    name,
+                })
+        }
     }
 }
 

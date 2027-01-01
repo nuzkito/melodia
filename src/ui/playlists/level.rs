@@ -61,7 +61,6 @@ impl Level {
     }
 }
 
-/// An item of the level that shows.
 #[derive(Clone, Copy)]
 pub enum Shown<'a> {
     Playlist(&'a Playlist),

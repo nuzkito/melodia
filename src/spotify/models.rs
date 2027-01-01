@@ -243,7 +243,6 @@ pub struct ApiArtistAlbums {
 }
 
 impl ApiArtistAlbums {
-    /// The releases of the page that the model can read.
     pub fn into_releases(self) -> Vec<Release> {
         self.items
             .into_iter()
@@ -341,7 +340,6 @@ pub struct ApiSearchResponse {
 }
 
 impl ApiPaging {
-    /// The albums of the page that the model can read.
     pub fn into_album_hits(self) -> Vec<AlbumHit> {
         self.items
             .into_iter()
@@ -350,7 +348,6 @@ impl ApiPaging {
             .collect()
     }
 
-    /// The artists of the page that the model can read.
     pub fn into_artist_hits(self) -> Vec<ArtistHit> {
         self.items
             .into_iter()

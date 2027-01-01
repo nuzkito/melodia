@@ -133,8 +133,8 @@ pub fn custom_button(
     enabled: bool,
     paint: impl FnOnce(&Painter, Rect, f32, f32),
 ) -> Response {
-    // Square buttons are circles. Other buttons are rounded rectangles.
-    let ring_radius = if (rect.width() - rect.height()).abs() < 0.5 {
+    let is_round = (rect.width() - rect.height()).abs() < 0.5;
+    let ring_radius = if is_round {
         rect.height() / 2.0
     } else {
         theme::RADIUS_MEDIUM.min(rect.height() / 2.0)
@@ -511,6 +511,20 @@ pub fn text_field(
 pub const ROW_HEIGHT: f32 = 68.0;
 pub const ROW_COVER: f32 = 52.0;
 pub const ROW_COVER_INSET: f32 = 8.0;
+/// The distance that a new row moves up while it appears.
+const ROW_APPEAR_RISE: f32 = 14.0;
+
+/// The rect of the row at `top` of the list `area`, while it appears (`appear` 0..1).
+pub fn appearing_row_rect(area: Rect, top: f32, appear: f32) -> Rect {
+    Rect::from_min_size(
+        pos2(
+            area.left(),
+            area.top() + top + (1.0 - appear) * ROW_APPEAR_RISE,
+        ),
+        vec2(area.width(), ROW_HEIGHT),
+    )
+}
+
 /// The space between the cover of a row and its text.
 pub const ROW_TEXT_GAP: f32 = 14.0;
 /// The space from the edges of a cover with no image (a folder tile, a playlist placeholder) to

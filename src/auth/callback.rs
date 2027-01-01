@@ -13,7 +13,6 @@ use super::AuthError;
 const MAX_REQUEST_BYTES: usize = 16 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The action for a request received on the redirect URI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CallbackOutcome {
     /// It is not the OAuth callback (for example `/favicon.ico`): ignore it.

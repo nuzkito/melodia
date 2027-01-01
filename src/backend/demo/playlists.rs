@@ -26,7 +26,6 @@ pub(super) const PLAYLISTS: &[(&str, &str, bool, &[usize])] = &[
 const FOLDERS: &[(&str, usize, &[usize])] =
     &[("Festivals", 0, &[9, 6, 7]), ("Road Trips", 6, &[5, 8])];
 
-/// The demo account, for the order of its playlists.
 pub(super) const DEMO_USER: &str = "demo";
 
 fn playlist_id(index: usize) -> String {
@@ -54,6 +53,40 @@ pub(super) fn start_library() -> Library {
 }
 
 impl Demo {
+    fn listed_tracks(&self, playlist: &Playlist) -> &[Track] {
+        self.playlists
+            .iter()
+            .find(|(p, _)| p.id == playlist.id)
+            .map_or(&[], |(_, tracks)| tracks.as_slice())
+    }
+
+    pub(super) fn find_in_playlist(&self, playlist: Playlist, index: Option<usize>, track: Track) {
+        let listed = self.listed_tracks(&playlist);
+        let found = listed.iter().any(|t| t.uri == track.uri);
+        self.sink.send(Event::FoundInPlaylist {
+            playlist,
+            index,
+            track,
+            found,
+        });
+    }
+
+    pub(super) fn find_album_in_playlist(&self, playlist: Playlist, album_id: &str, name: String) {
+        let tracks = self.album_tracks(album_id);
+        let listed = self.listed_tracks(&playlist);
+        let found = tracks
+            .iter()
+            .filter(|track| listed.iter().any(|t| t.uri == track.uri))
+            .map(|track| track.uri.clone())
+            .collect();
+        self.sink.send(Event::FoundAlbumInPlaylist {
+            playlist,
+            name,
+            tracks,
+            found,
+        });
+    }
+
     pub(super) fn create_playlists(&mut self) {
         self.playlists = PLAYLISTS
             .iter()
