@@ -6,13 +6,13 @@ use std::sync::Arc;
 
 use egui::style::ScrollAnimation;
 use egui::{
-    Area, Color32, Context, Id, Order, Pos2, Rect, Sense, Shadow, Stroke, StrokeKind, Ui, Vec2,
-    pos2, vec2,
+    Area, Color32, Context, Id, Order, Pos2, Rect, Response, Sense, Shadow, Stroke, StrokeKind, Ui,
+    Vec2, pos2, vec2,
 };
 
 use super::anim::{self, ease_out_cubic, lerp, lerp_color};
 use super::icons;
-use super::textures::{Cover, THUMB_PX, TextureCache};
+use super::textures::{Cover, TextureCache};
 use super::theme;
 use super::widgets::{
     self, ROW_COVER, ROW_COVER_INSET, ROW_HEIGHT, a11y_label, paint_cover, single_line,
@@ -24,7 +24,6 @@ const AUTOSCROLL_BAND: f32 = 56.0;
 /// …at a maximum of this number of points per second.
 const AUTOSCROLL_SPEED: f32 = 700.0;
 
-/// The source of a dragged item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DragOrigin {
     Search,
@@ -41,7 +40,6 @@ pub enum DragOrigin {
     Artist,
 }
 
-/// The dragged item.
 #[derive(Debug, Clone)]
 pub enum DragItem {
     Track(Track),
@@ -53,7 +51,6 @@ pub enum DragItem {
     Folder(DraggedFolder),
 }
 
-/// What the floating copy of a dragged folder shows.
 #[derive(Debug, Clone)]
 pub struct DraggedFolder {
     pub id: String,
@@ -112,7 +109,6 @@ pub struct Dragged {
     pub card: bool,
     /// The distance from its top to the point that gives the drop position.
     anchor: f32,
-    /// The UI time when the drag started.
     pub since: f64,
 }
 
@@ -206,6 +202,18 @@ pub fn is_dragging(ctx: &Context) -> bool {
     egui::DragAndDrop::has_payload_of_type::<Dragged>(ctx)
 }
 
+/// The point where the button went down, if the user starts to drag `response` in this frame. The
+/// drag starts some points later. From this point, the row stays under the pointer.
+pub fn grab_point(response: &Response) -> Option<Pos2> {
+    if !response.drag_started() {
+        return None;
+    }
+    response
+        .ctx
+        .input(|i| i.pointer.press_origin())
+        .or(response.interact_pointer_pos())
+}
+
 /// The pointer button went up in this frame: a drag ends here.
 pub fn released(ctx: &Context) -> bool {
     ctx.input(|i| i.pointer.any_released())
@@ -222,10 +230,7 @@ pub fn paint_ghost(ctx: &Context, textures: &mut TextureCache, accent: Color32, 
     let lift = ease_out_cubic(elapsed / 0.2);
     let target = anim::tween_bool(ctx, Id::unique("drag-ghost-target"), over_target, 0.15);
     let time = ctx.input(|i| i.time);
-    let cover = dragged
-        .item
-        .cover()
-        .and_then(|url| textures.get(url, THUMB_PX, time));
+    let cover = textures.thumbnail(dragged.item.cover(), time);
 
     let size = dragged.size * lerp(0.97, 1.0, lift);
     // Kept in the window horizontally (a queued track dragged to the playlists, on the left edge,

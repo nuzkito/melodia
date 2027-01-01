@@ -61,12 +61,10 @@ impl MusicApp {
                 self.show_playlist_edit(playlist, edit, time);
             }
             Command::RenamePlaylist { playlist, name } => {
-                // The new name shows in the sidebar and the panel.
                 self.middle.playlist_tracks.on_rename(&playlist.id, name);
                 self.playlists.on_rename(&playlist.id, name);
             }
             Command::EditLibrary(edit) => self.playlists.on_library_edit(edit),
-            // The heart fills (or empties).
             Command::SetLiked { track, liked } => self.liked.on_toggle(&track.uri, *liked),
             _ => {}
         }
@@ -78,7 +76,6 @@ impl MusicApp {
         let id = &playlist.id;
         self.middle.playlist_tracks.on_edit(playlist, edit);
         self.playlists.on_edit(id, edit);
-        // Dropped on the sidebar: its row shows a ✓.
         let dropped_on_row = match edit {
             PlaylistEdit::Insert { index, track } => {
                 self.playlist_adds.on_added(id, &track.uri);

@@ -5,8 +5,7 @@ use egui::{Color32, Context};
 use crate::ui::anim::{self, ease_in_out_cubic};
 use crate::ui::theme;
 
-/// The seconds of the blend from one color to the next.
-const DURATION: f32 = 1.0;
+const BLEND_SECONDS: f32 = 1.0;
 
 /// A smooth blend from the previous color.
 pub struct Accent {
@@ -40,8 +39,8 @@ impl Accent {
 
     fn value(&self, ctx: &Context) -> Color32 {
         let elapsed = anim::elapsed_since(ctx, self.since);
-        anim::keep_animating(ctx, elapsed, DURATION);
-        let t = ease_in_out_cubic(elapsed / DURATION);
+        anim::keep_animating(ctx, elapsed, BLEND_SECONDS);
+        let t = ease_in_out_cubic(elapsed / BLEND_SECONDS);
         anim::lerp_color(self.from, self.to, t)
     }
 }

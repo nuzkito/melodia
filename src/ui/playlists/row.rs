@@ -1,13 +1,12 @@
 //! The parts that the rows of playlists and folders share.
 
-use egui::{Color32, Context, Id, Pos2, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Color32, Id, Pos2, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::model::LibraryKey;
-use crate::ui::anim::ease_out_cubic;
+use crate::ui::anim::{ease_out_cubic, lerp_color};
 use crate::ui::theme;
 use crate::ui::widgets::{self, single_line};
 
-/// The result of one frame of a row.
 pub struct RowActions {
     /// The user clicked it: show its tracks or its contents.
     pub clicked: bool,
@@ -25,7 +24,25 @@ pub fn row_id(level: Option<&str>, key: &LibraryKey) -> Id {
     Id::unique(("playlist-row", level, key))
 }
 
-/// The position of the cover in a row.
+/// The accessible label of a row. A new item has no name until the user types it.
+pub fn row_label(name: &str, subtitle: &str) -> String {
+    if name.is_empty() {
+        format!("{subtitle}, no name yet")
+    } else {
+        format!("{name} — {subtitle}")
+    }
+}
+
+/// The color of the name. `hot` (0..1) tells that the row is a target of a drag. While the user
+/// types the name, it keeps its space but it is not visible, because the field is over it.
+pub fn title_color(accent: Color32, hot: f32, name_is_edited: bool) -> Color32 {
+    if name_is_edited {
+        Color32::TRANSPARENT
+    } else {
+        lerp_color(theme::TEXT, accent, 0.6 * hot)
+    }
+}
+
 pub fn thumb_rect(row: Rect) -> Rect {
     Rect::from_min_size(
         pos2(
@@ -62,13 +79,12 @@ pub fn row_background(
     }
     widgets::focus_ring(painter, background, theme::RADIUS_MEDIUM, focus);
     if selected > 0.0 {
-        // A short accent bar on the left edge marks the open playlist.
         let height = 22.0 * ease_out_cubic(selected);
-        let bar = Rect::from_center_size(
+        let accent_bar = Rect::from_center_size(
             pos2(background.left() + 1.5, rect.center().y),
             vec2(3.0, height),
         );
-        painter.rect_filled(bar, 1.5, accent.gamma_multiply(selected));
+        painter.rect_filled(accent_bar, 1.5, accent.gamma_multiply(selected));
     }
     if hot > 0.0 {
         painter.rect(
@@ -116,18 +132,6 @@ pub fn row_text(
     painter.galley(title_rect.min, title, title_color);
     painter.galley(pos2(left, title_rect.bottom() + 3.0), sub, theme::TEXT_DIM);
     title_rect
-}
-
-/// The point where the button went down. Thus the row stays under the pointer at the point where
-/// the user took it.
-pub fn drag_start(ctx: &Context, response: &egui::Response) -> Option<Pos2> {
-    response
-        .drag_started()
-        .then(|| {
-            ctx.input(|i| i.pointer.press_origin())
-                .or(response.interact_pointer_pos())
-        })
-        .flatten()
 }
 
 #[cfg(test)]

@@ -21,7 +21,6 @@ type Ridge = [(f32, f32, f32); 3];
 /// pixel in the same units, for the anti-aliased edges.
 type Painter = Box<dyn Fn(f32, f32, f32) -> Color>;
 
-/// The compositions of a cover.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Style {
     /// Flat geometric shapes on a plain background.
@@ -56,7 +55,6 @@ const STYLES: [Style; 9] = [
     Style::Halftone,
 ];
 
-/// The style that `seed` gets.
 #[cfg(test)]
 pub fn style_of(seed: &str) -> Style {
     *STYLES.choose(&mut rng_for(seed)).expect("there are styles")

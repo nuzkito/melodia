@@ -61,8 +61,6 @@ pub fn spawn(config: AppConfig, wake: impl Fn() + Send + Sync + 'static) -> Back
 /// The reason why the app cannot show the tracks of the playlist of a different user.
 pub const PLAYLIST_NOT_READABLE: &str = "From here, Spotify only shows the songs of your own playlists and the ones you collaborate on.";
 
-// The two backends use the same notices below.
-
 /// The error when only `added` of the `total` tracks of a playlist fit in the queue.
 fn playlist_partly_queued(name: &str, added: usize, total: usize) -> String {
     format!(

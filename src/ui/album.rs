@@ -1,15 +1,14 @@
 //! An album in the middle column, which opens with a click on its name under a track (see
 //! [`link`]): its name, year and tracks.
 
-use std::collections::HashMap;
-
 use egui::{Color32, Context, FontId, Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 
-use super::anim::{self, ROW_APPEAR_DELAY, ROW_APPEAR_DURATION, ease_out_cubic};
+use super::anim;
 use super::context_menu::{self, Choice, ContextMenu, Target};
 use super::detail::{self, DetailPanel, Opened, Placeholders};
 use super::dnd::{self, DragItem, DragOrigin};
-use super::textures::{THUMB_PX, TextureCache};
+use super::recent_adds::RecentAdds;
+use super::textures::TextureCache;
 use super::theme;
 use super::track_row::{ROW_HEIGHT, RowStyle, track_row};
 use super::widgets::{self, LIST_TITLE_HEIGHT};
@@ -22,7 +21,6 @@ fn request_key() -> Id {
     Id::unique("album-request")
 }
 
-/// The text of the panel while it has no tracks to list.
 const PLACEHOLDERS: Placeholders = Placeholders {
     error_id: "album-error",
     failed: "The album can't be shown",
@@ -87,9 +85,7 @@ pub fn take_request(ctx: &Context) -> Option<(String, String)> {
 #[derive(Default)]
 pub struct AlbumView {
     panel: DetailPanel<Album>,
-    /// The tracks that the user recently added to the queue (uri → time), for the ✓ feedback.
-    added_at: HashMap<String, f64>,
-    /// The menu of a track, which opens with a right click.
+    recent_adds: RecentAdds,
     menu: ContextMenu,
 }
 
@@ -139,7 +135,7 @@ impl AlbumView {
     ) {
         let ctx = ui.ctx().clone();
         let time = ctx.input(|i| i.time);
-        self.added_at.retain(|_, at| time - *at < 2.0);
+        self.recent_adds.forget_old(time);
         let Some((open, interactive)) = self.panel.shown(&ctx, open_t) else {
             self.menu.close();
             return;
@@ -172,7 +168,7 @@ impl AlbumView {
         track_list(
             &mut list_ui,
             open,
-            &mut self.added_at,
+            &mut self.recent_adds,
             &mut self.menu,
             data,
             textures,
@@ -180,11 +176,10 @@ impl AlbumView {
         );
         if let Some((choice, _, Target::Track(track))) = self.menu.show(&ctx, data.accent) {
             match choice {
-                // As its ▶: only this track plays.
                 Choice::Play => actions.push(Command::PlayTrack { track }),
                 choice => {
                     if choice == Choice::PlayLast {
-                        self.added_at.insert(track.uri.clone(), time);
+                        self.recent_adds.insert(&track.uri, time);
                     }
                     actions.extend(context_menu::command(choice, Target::Track(track)));
                 }
@@ -197,7 +192,7 @@ impl AlbumView {
 fn track_list(
     ui: &mut Ui,
     open: &Opened<Album>,
-    added_at: &mut HashMap<String, f64>,
+    recent_adds: &mut RecentAdds,
     menu: &mut ContextMenu,
     data: &AlbumData<'_>,
     textures: &mut TextureCache,
@@ -214,14 +209,14 @@ fn track_list(
     let tracks = &album.tracks;
 
     let current_uri = data.playback.track_uri();
-    let playing = anim::tween_bool(
+    let equalizer_motion = anim::tween_bool(
         &ctx,
         Id::unique("album-playing"),
         data.playback.is_playing,
         0.4,
     );
     let elapsed = anim::elapsed_since(&ctx, open.arrived_at);
-    anim::keep_animating(&ctx, elapsed, ROW_APPEAR_DELAY * 10.0 + ROW_APPEAR_DURATION);
+    anim::keep_list_appearing(&ctx, elapsed);
     let mut play = None;
     let mut add = None;
     let scrolled = egui::ScrollArea::vertical()
@@ -234,29 +229,13 @@ fn track_list(
                 Sense::hover(),
             );
             for (i, track) in tracks.iter().enumerate() {
-                let appear = ease_out_cubic(anim::stagger(
-                    elapsed,
-                    i,
-                    ROW_APPEAR_DELAY,
-                    ROW_APPEAR_DURATION,
-                ));
-                let rect = Rect::from_min_size(
-                    pos2(
-                        area.left(),
-                        area.top() + i as f32 * ROW_HEIGHT + (1.0 - appear) * 14.0,
-                    ),
-                    vec2(width, ROW_HEIGHT),
-                );
+                let appear = anim::list_row_appear(elapsed, i);
+                let rect = widgets::appearing_row_rect(area, i as f32 * ROW_HEIGHT, appear);
                 if !ui.is_rect_visible(rect) {
                     continue;
                 }
-                let cover = track
-                    .cover_small
-                    .as_deref()
-                    .and_then(|url| textures.get(url, THUMB_PX, time));
-                let added = added_at
-                    .get(&track.uri)
-                    .map(|at| anim::elapsed_since(&ctx, *at));
+                let cover = textures.thumbnail(track.cover_small.as_deref(), time);
+                let added = recent_adds.seconds_since(&ctx, &track.uri);
                 let row = track_row(
                     ui,
                     rect,
@@ -266,17 +245,10 @@ fn track_list(
                     RowStyle {
                         alpha: appear,
                         current: current_uri == Some(track.uri.as_str()),
-                        playing,
-                        pause_button: false,
-                        draggable: true,
-                        can_add: true,
-                        remove_from: None,
-                        locked: false,
+                        equalizer_motion,
                         added,
-                        highlighted: false,
                         menu_open: menu.is_open_for(i),
-                        accent: data.accent,
-                        time,
+                        ..RowStyle::addable(data.accent, time)
                     },
                 );
                 if row.play {
@@ -304,7 +276,7 @@ fn track_list(
         actions.push(Command::PlayTrack { track });
     }
     if let Some(track) = add {
-        added_at.insert(track.uri.clone(), time);
+        recent_adds.insert(&track.uri, time);
         actions.push(Command::AddToQueue { track });
     }
 }

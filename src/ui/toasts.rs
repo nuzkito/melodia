@@ -150,7 +150,6 @@ impl Toasts {
             .map(|item| remaining(item) - fade_out)
             .reduce(f32::min)
         {
-            // Wake up to fade out (or remove) the oldest toast.
             ctx.request_repaint_after(Duration::from_secs_f32(next_change.max(0.0)));
         }
     }

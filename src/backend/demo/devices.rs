@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use super::{Away, Demo};
-use crate::backend::protocol::Event;
+use crate::backend::protocol::{Event, WebPlayerStatus};
 use crate::model::Device;
 
 pub(super) const LOCAL_DEVICE: &str = "demo-device";
@@ -13,10 +13,46 @@ pub(super) const WEB_PLAYER_DEVICE: &str = "demo-web-player";
 pub(super) const PHONE_DEVICE: &str = "demo-phone";
 
 impl Demo {
+    /// The user played something here: the music comes to this app, from the start.
+    pub(super) fn leave_phone(&mut self) {
+        self.away = None;
+        self.active_device = self.here_device();
+        self.sink.send(Event::PlayingElsewhere(None));
+        self.emit_devices();
+    }
+
+    pub(super) fn transfer_playback(&mut self, device_id: &str) {
+        match self.devices().into_iter().find(|d| d.id == device_id) {
+            Some(device) if device.id == PHONE_DEVICE => self.go_to_phone(),
+            Some(device) if device.id == WEB_PLAYER_DEVICE => self.play_on(WEB_PLAYER_DEVICE),
+            Some(_) => self.play_on(LOCAL_DEVICE),
+            None => {}
+        }
+    }
+
+    pub(super) async fn start_web_player(&mut self) {
+        if !self.web_player_started {
+            self.sink.send(Event::WebPlayer(WebPlayerStatus::Starting));
+            tokio::time::sleep(self.timings.demo_web_player).await;
+            self.web_player_started = true;
+            self.sink.send(Event::WebPlayer(WebPlayerStatus::Ready {
+                device_id: WEB_PLAYER_DEVICE.into(),
+            }));
+        }
+        self.play_on(WEB_PLAYER_DEVICE);
+    }
+
+    fn play_on(&mut self, device: &'static str) {
+        self.active_device = device;
+        self.come_back();
+        self.emit_devices();
+        self.emit_playback();
+    }
+
     /// The device that is this app: its web player after it starts, or else the demo's own
     /// device.
     pub(super) fn here_device(&self) -> &'static str {
-        if self.web_player {
+        if self.web_player_started {
             WEB_PLAYER_DEVICE
         } else {
             LOCAL_DEVICE
@@ -72,7 +108,7 @@ impl Demo {
             supports_volume: true,
         };
         let mut devices = vec![device(LOCAL_DEVICE, "This computer")];
-        if self.web_player {
+        if self.web_player_started {
             devices.push(device(WEB_PLAYER_DEVICE, crate::webplayer::DEVICE_NAME));
         }
         devices.push(Device {
@@ -118,7 +154,7 @@ mod tests {
         let mut fixture = Fixture::logged_in();
         assert_eq!(ids(&fixture), [LOCAL_DEVICE, PHONE_DEVICE]);
         assert_eq!(fixture.demo.here_device(), LOCAL_DEVICE);
-        fixture.demo.web_player = true;
+        fixture.demo.web_player_started = true;
         assert_eq!(
             ids(&fixture),
             [LOCAL_DEVICE, WEB_PLAYER_DEVICE, PHONE_DEVICE]

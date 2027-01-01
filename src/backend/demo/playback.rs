@@ -10,6 +10,24 @@ use crate::model::{PlaybackSnapshot, QueueEdit, QueueSnapshot, Track};
 use crate::playback::{ENQUEUE_LEAD_MS, PlayerAction, RESTART_THRESHOLD_MS, predict};
 
 impl Demo {
+    pub(super) fn play_track(&mut self, track: Track) {
+        self.play(PlayerAction::Play {
+            tracks: vec![track],
+            index: 0,
+        });
+    }
+
+    pub(super) fn clear_queue(&mut self) {
+        self.queue_edits += 1;
+        self.history.clear();
+        self.current = None;
+        self.next.clear();
+        self.is_playing = false;
+        self.progress_ms = 0;
+        self.next_locked = false;
+        self.emit_all();
+    }
+
     pub(super) fn queue_playlist(&mut self, id: &str, index: usize) {
         let Some((playlist, tracks)) = self.usable_playlist(id).cloned() else {
             return;
@@ -126,7 +144,7 @@ impl Demo {
 
     pub(super) fn go_back(&mut self) {
         let now = Instant::now();
-        let previous = self.history.last().cloned();
+        let previous = self.history.last_played().cloned();
         match previous {
             Some(previous) if self.progress_ms <= RESTART_THRESHOLD_MS => {
                 if let Some(current) = self.current.take() {
@@ -204,7 +222,7 @@ mod tests {
         fixture.demo.advance();
         assert_eq!(fixture.current(), Some("Rust"));
         assert_eq!(fixture.next()[..2], ["Neon", "Fog"]);
-        let previous = fixture.demo.history.last().map(|t| t.name.as_str());
+        let previous = fixture.demo.history.last_played().map(|t| t.name.as_str());
         assert_eq!(previous, Some("Harbor Song"));
     }
 

@@ -67,7 +67,6 @@ pub fn unix_now() -> u64 {
         .unwrap_or_default()
 }
 
-/// The successful response of `POST /api/token`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct TokenResponse {
     pub access_token: String,
@@ -134,7 +133,6 @@ fn decode(bytes: &[u8]) -> Result<Session, String> {
     serde_json::from_slice(bytes).map_err(|e| e.to_string())
 }
 
-/// Reads and writes the session file.
 #[derive(Debug, Clone)]
 pub struct SessionStore {
     path: PathBuf,
@@ -236,7 +234,6 @@ pub(crate) fn token_url(accounts_base: &str) -> String {
     format!("{}/api/token", accounts_base.trim_end_matches('/'))
 }
 
-/// Exchanges a refresh token for a new access token.
 pub async fn refresh_session(
     http: &reqwest::Client,
     token_url: &str,

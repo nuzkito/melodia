@@ -133,7 +133,6 @@ impl PlaybackSnapshot {
     }
 }
 
-/// The play queue around the current track.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct QueueSnapshot {
     /// The tracks that played before, oldest first.
@@ -158,7 +157,6 @@ impl QueueSnapshot {
     }
 }
 
-/// A change to the queue that the user makes (drag and drop, or the remove button).
 #[derive(Debug, Clone, PartialEq)]
 pub enum QueueEdit {
     /// Moves a track of the full queue (`previous`, then the current track, then `next`). The
@@ -229,7 +227,6 @@ impl QueueEdit {
     }
 }
 
-/// See [`QueueEdit::Move`].
 fn move_in_queue(
     previous: &mut Vec<Track>,
     current: Option<&Track>,
@@ -299,7 +296,6 @@ pub fn previous_count_after_move(
     remaining + usize::from(to < remaining || (has_current && to == remaining))
 }
 
-/// A playlist of the user's library.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Playlist {
     pub id: String,

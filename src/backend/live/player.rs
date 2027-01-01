@@ -6,7 +6,7 @@ use std::time::Instant;
 use super::LiveBackend;
 use crate::backend::protocol::{Event, WebPlayerStatus};
 use crate::model::{QueuePosition, Track};
-use crate::playback::{Expectation, PlayerAction, SpotifyPlan, predict};
+use crate::playback::{Expectation, PlayerAction, Prediction, SpotifyPlan, predict};
 use crate::spotify::{ApiError, PlayOffset, PlayRequest, SpotifyClient};
 use crate::webplayer::{HostRequest, PageControl};
 
@@ -15,23 +15,19 @@ impl LiveBackend {
         let Some(api) = self.api.clone() else {
             return;
         };
-        let starts_here = matches!(action, PlayerAction::Play { .. } | PlayerAction::Jump(_));
-        if self.elsewhere.is_some() && !starts_here {
-            // Melodia does not control the music of another device.
+        let starts_track = matches!(action, PlayerAction::Play { .. } | PlayerAction::Jump(_));
+        if self.elsewhere.is_some() && !starts_track {
             log::info!("The music plays elsewhere: {action:?} is not sent");
             return;
         }
-        if self.dismissed.is_some() {
-            if !matches!(action, PlayerAction::Play { .. } | PlayerAction::Jump(_)) {
-                // The user cleared the queue: the hidden track must not resume.
-                return;
-            }
-            self.dismissed = None;
+        // The user cleared the queue: the hidden track must not resume.
+        if self.dismissed.is_some() && !starts_track {
+            return;
         }
+        self.dismissed = None;
         if action == PlayerAction::Next && self.queue_owned && self.upcoming.is_empty() {
-            // Nothing comes after the last track: the queue stops here.
-            if let Some(current) = self.playback.track.as_ref().map(|t| t.uri.clone()) {
-                self.finish_queue(&api, current).await;
+            if let Some(last) = self.playback.track.as_ref().map(|t| t.uri.clone()) {
+                self.finish_queue(&api, last).await;
             }
             return;
         }
@@ -43,42 +39,22 @@ impl LiveBackend {
             self.config.timings.expectation_ttl,
         );
         let prediction = predict(&self.playback, &self.history, &self.upcoming, &action, now);
-        if prediction.is_none()
-            && matches!(action, PlayerAction::Play { .. } | PlayerAction::Jump(_))
-        {
-            return; // that track is not there any more
+        let track_is_gone = prediction.is_none() && starts_track;
+        if track_is_gone {
+            return;
         }
-        // Spotify plays Melodia's next track by itself (the next track of its list, or a track
-        // already in its queue). Thus "next" can continue normally.
-        let spotify_agrees =
-            self.queue_owned && self.upcoming.first().map(|t| t.uri.as_str()) == self.plan.next();
-        let goes_on = spotify_agrees
-            && matches!(
-                action,
-                PlayerAction::Next | PlayerAction::Jump(QueuePosition::Next(0))
-            );
-        // A resume is a good moment to give Spotify the correct list again. Nothing stops (if
-        // Spotify loses nothing that it knows).
-        let resume_with_order = action == PlayerAction::Resume
-            && self.queue_owned
-            && self.plan.is_complete()
-            && self.plan.queued().is_none()
-            && !self.plan.matches(&self.upcoming);
+        let spotify_goes_on = self.spotify_goes_on_to(&action);
+        let resume_with_order = self.resume_can_fix_order(&action);
         let resume_at = self.playback.progress_at(now);
 
         let changes_track = prediction.as_ref().is_some_and(|p| p.queue.is_some());
         if let Some(prediction) = prediction {
-            if let Some(change) = prediction.queue {
-                self.history = change.history;
-                self.upcoming = change.next;
-            }
-            self.playback = prediction.playback;
-            self.sink.send(Event::Playback(self.playback.clone()));
+            self.show_prediction(prediction);
         } else if action == PlayerAction::Previous {
             self.history.hint_back(now);
         }
 
-        let request = if goes_on {
+        let request = if spotify_goes_on {
             if let Some(current) = &self.playback.track {
                 self.plan.started(&current.uri);
             }
@@ -105,57 +81,97 @@ impl LiveBackend {
         self.page_next = None;
 
         if resume_with_order && self.page_reports_playback() {
-            // The command restarts the track through the Web API. The page fades it in when it
-            // plays, as for a resume.
-            if let Some(host) = &self.config.web_player {
-                host.send(HostRequest::Control(PageControl::FadeIn));
-            }
+            self.fade_in_on_page();
         }
-
-        let mut sent_here = false;
-        let mut result = if self.control_on_page(&request) {
-            Ok(())
-        } else {
-            let device = self.web_device_to_start(&request);
-            sent_here = device.is_some();
-            if self.elsewhere.is_some() {
-                // The user played it from here: the music comes back to this app.
-                self.set_elsewhere(None);
+        match self.send_to_player(&api, &request).await {
+            Ok(()) => {
+                self.confirm_command();
+                self.schedule_queue_check();
             }
-            send_request(&api, &request, device.as_deref()).await
-        };
+            Err(error) => self.on_request_failed(&request, error),
+        }
+    }
+
+    /// Spotify plays Melodia's next track by itself (the next track of its list, or a track
+    /// already in its queue). Thus "next" can continue normally.
+    fn spotify_goes_on_to(&self, action: &PlayerAction) -> bool {
+        let goes_to_next = matches!(
+            action,
+            PlayerAction::Next | PlayerAction::Jump(QueuePosition::Next(0))
+        );
+        let next = self.upcoming.first().map(|t| t.uri.as_str());
+        goes_to_next && self.queue_owned && next == self.plan.next()
+    }
+
+    /// A resume is a good moment to give Spotify the correct list again. Nothing stops (if Spotify
+    /// loses nothing that it knows).
+    fn resume_can_fix_order(&self, action: &PlayerAction) -> bool {
+        *action == PlayerAction::Resume
+            && self.queue_owned
+            && self.plan.is_complete()
+            && self.plan.queued().is_none()
+            && !self.plan.matches(&self.upcoming)
+    }
+
+    fn show_prediction(&mut self, prediction: Prediction) {
+        if let Some(change) = prediction.queue {
+            self.history = change.history;
+            self.upcoming = change.next;
+        }
+        self.playback = prediction.playback;
+        self.sink.send(Event::Playback(self.playback.clone()));
+    }
+
+    /// A command through the Web API restarts the track. The page fades it in when it plays, as
+    /// for a resume.
+    fn fade_in_on_page(&self) {
+        if let Some(host) = &self.config.web_player {
+            host.send(HostRequest::Control(PageControl::FadeIn));
+        }
+    }
+
+    /// Sends `request` to the page or to Spotify. If no device is active, the music starts on an
+    /// available device.
+    async fn send_to_player(
+        &mut self,
+        api: &SpotifyClient,
+        request: &Request,
+    ) -> Result<(), ApiError> {
+        if self.control_on_page(request) {
+            return Ok(());
+        }
+        let here = self.web_device_to_start(request);
+        let music_comes_back = self.elsewhere.is_some();
+        if music_comes_back {
+            self.set_elsewhere(None);
+        }
+        let mut result = send_request(api, request, here.as_deref()).await;
         if result == Err(ApiError::NoActiveDevice)
             && matches!(request, Request::Resume | Request::Order { .. })
         {
-            // No device is active: start the music on an available device.
             if self.web_status == WebPlayerStatus::Starting {
                 // This app becomes a device soon: play there when it is ready.
                 self.web_pending = Some(request.clone());
                 result = Ok(());
             } else if let Some((id, _)) = self.fallback_device().await {
-                result = send_request(&api, &request, Some(&id)).await;
+                result = send_request(api, request, Some(&id)).await;
             }
         }
+        if result.is_ok() && here.is_some() {
+            self.start_moving_here();
+        }
+        result
+    }
 
-        match result {
-            Ok(()) => {
-                if sent_here {
-                    self.start_moving_here();
-                }
-                self.confirm_command();
-                self.schedule_queue_check();
-            }
-            Err(error) => {
-                // Remove the prediction and show the real state again.
-                self.expectation = None;
-                self.fetch_state_at(Instant::now());
-                if matches!(request, Request::Order { .. }) {
-                    self.give_queue_back();
-                }
-                self.queue_stale = true;
-                self.report(error);
-            }
+    /// Removes the prediction and shows the real state again.
+    fn on_request_failed(&mut self, request: &Request, error: ApiError) {
+        self.expectation = None;
+        self.fetch_state_at(Instant::now());
+        if matches!(request, Request::Order { .. }) {
+            self.give_queue_back();
         }
+        self.queue_stale = true;
+        self.report(error);
     }
 
     /// The request that plays `current` (from `position_ms`, or from the start), followed by the

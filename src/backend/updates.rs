@@ -15,7 +15,6 @@ const TIMEOUT: Duration = Duration::from_secs(15);
 /// The manifest is a few bytes. A larger file is not a manifest.
 const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 
-/// The reason why a check failed.
 #[derive(Debug, thiserror::Error)]
 enum CheckError {
     #[error("could not reach the update server: {0}")]

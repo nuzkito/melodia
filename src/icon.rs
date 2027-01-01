@@ -147,11 +147,14 @@ fn with_style(css: &str) -> String {
     if css.is_empty() {
         return SVG.to_owned();
     }
-    // Immediately after the opening tag of the root element.
-    let start = SVG.find("<svg").map_or(0, |i| {
+    let root_tag_end = SVG.find("<svg").map_or(0, |i| {
         SVG[i..].find('>').map_or(SVG.len(), |end| i + end + 1)
     });
-    format!("{}<style>{css}</style>{}", &SVG[..start], &SVG[start..])
+    format!(
+        "{}<style>{css}</style>{}",
+        &SVG[..root_tag_end],
+        &SVG[root_tag_end..]
+    )
 }
 
 /// The gradients of the icon, as read from the SVG.

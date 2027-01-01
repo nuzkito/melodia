@@ -112,7 +112,6 @@ pub struct DetailPanel<T> {
     open: Option<Opened<T>>,
     /// The item that just closed, shown while the panel fades out.
     closing: Option<Opened<T>>,
-    /// The items opened before (id → item).
     cache: HashMap<String, T>,
 }
 

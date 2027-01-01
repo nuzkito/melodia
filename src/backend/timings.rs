@@ -39,7 +39,6 @@ pub struct Timings {
     /// The time during which a new volume shows over answers from Spotify that still report the
     /// old volume.
     pub volume_hold: Duration,
-    /// The interval between saves of the position while the music plays in this app.
     pub resume_save_every: Duration,
     /// The time after this app becomes the device during which the backend still restores the
     /// saved position.
@@ -47,13 +46,9 @@ pub struct Timings {
     /// The time during which answers from Spotify that do not show the result of a command yet
     /// count as old (see [`crate::playback::Expectation`]).
     pub expectation_ttl: Duration,
-    /// The time for the demo to log in.
     pub demo_login: Duration,
-    /// The time for the demo to answer a search.
     pub demo_search: Duration,
-    /// The time for the simulated web player of the demo to start.
     pub demo_web_player: Duration,
-    /// The time for the demo to create a playlist.
     pub demo_create_playlist: Duration,
 }
 

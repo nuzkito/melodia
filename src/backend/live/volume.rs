@@ -67,7 +67,6 @@ impl LiveBackend {
     }
 }
 
-/// A volume that the user selected, for the volume task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct VolumeChange {
     percent: u8,

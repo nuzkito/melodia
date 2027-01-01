@@ -11,7 +11,6 @@
 
 use crate::model::PlaylistEdit;
 
-/// One request to the Web API.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ApiStep {
     /// Moves the entry at `range_start` before the entry at `insert_before` (positions from
@@ -20,15 +19,18 @@ pub enum ApiStep {
         range_start: usize,
         insert_before: usize,
     },
-    /// Removes all copies of `uri`.
-    RemoveAll { uri: String },
+    RemoveAll {
+        uri: String,
+    },
     /// Adds `uri` at `position` (at the end with `None`).
     Add {
         uri: String,
         position: Option<usize>,
     },
     /// Adds `uris`, in order, at the end (at most [`ADD_BATCH`]).
-    Append { uris: Vec<String> },
+    Append {
+        uris: Vec<String>,
+    },
 }
 
 /// The number of tracks that the Web API adds to a playlist in one request.

@@ -1,12 +1,12 @@
 //! The title of the sidebar: «Playlists» on the first level. In a folder, the previous level and
 //! the folder («Festivals › Resurrection Fest»).
 
-use egui::{Color32, Id, Rect, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
+use egui::{Color32, Id, Painter, Pos2, Rect, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
 
 use super::drag::{index_after, moving_key};
 use super::level::Level;
 use super::swallow::Swallow;
-use super::{LEVEL_SLIDE, TOOK_POP};
+use super::{LEVEL_SLIDE_SECONDS, TOOK_POP_SECONDS};
 use crate::backend::Command;
 use crate::model::{Library, LibraryEdit};
 use crate::ui::anim::{self, ease_out_cubic, lerp_color};
@@ -62,58 +62,80 @@ impl Breadcrumb<'_> {
         };
         let parent = path.len().checked_sub(2).map(|i| path[i]);
         let previous = parent.map_or("Playlists", |f| f.name.as_str());
-        let accent = self.accent;
         let id = Id::unique("playlists-crumb");
 
-        // It slides in with the list.
         let since = anim::since_change(&ctx, id.with("level"), self.level.folder(), false);
-        anim::keep_animating(&ctx, since, LEVEL_SLIDE);
-        let t = ease_out_cubic(since / LEVEL_SLIDE);
-        let dx = self.level.slide_dir() * 12.0 * (1.0 - t);
+        anim::keep_animating(&ctx, since, LEVEL_SLIDE_SECONDS);
+        let slide = ease_out_cubic(since / LEVEL_SLIDE_SECONDS);
         let mut crumb_ui = ui.new_child(UiBuilder::new().id_salt(id).max_rect(rect));
-        crumb_ui.multiply_opacity(t);
+        crumb_ui.multiply_opacity(slide);
+        let offset = self.level.slide_dir() * 12.0 * (1.0 - slide);
+        let area = Rect::from_x_y_ranges(rect.left() + offset..=detail_right, rect.y_range());
 
-        let font = theme::strong(theme::FONT_TITLE);
-        // The previous level has the same size as the folder: both are the title.
-        let previous_font = font.clone();
         let width = (detail_right - rect.left()).max(80.0);
-        // The previous level gets the space that the current level does not use (the current
-        // level keeps half or more). But it never gets less than a third.
-        let current_width = crumb_ui
-            .painter()
-            .layout_no_wrap(current.name.clone(), font.clone(), theme::TEXT)
-            .size()
-            .x;
-        let previous_max = (width - 22.0 - current_width.min(width * 0.5)).max(width * 0.33);
-        let previous_galley = single_line(
-            crumb_ui.painter(),
-            previous,
-            previous_font.clone(),
-            theme::TEXT_DIM,
-            previous_max,
-        );
-        let size = previous_galley.size();
-        let top = rect.center().y - size.y / 2.0 - 1.0;
-        let previous_rect = Rect::from_min_size(pos2(rect.left() + dx, top), size);
-        let button = previous_rect.expand2(vec2(6.0, 4.0));
+        let max_width = previous_max_width(&crumb_ui, width, &current.name);
+        let previous_level =
+            self.previous_level(&mut crumb_ui, area.left_center(), id, previous, max_width);
+        let previous_rect = previous_level.text;
+        let chevron = pos2(previous_rect.right() + 11.0, rect.center().y - 1.5);
+        icons::chevron(crumb_ui.painter(), chevron, 12.0, true, theme::TEXT_FAINT);
+        let current_area = area.with_min_x(previous_rect.right() + CHEVRON_ROOM);
+        show_current_level(&crumb_ui, current_area, id, &current.name);
 
-        // The user can drag a playlist or folder of this level up to here.
+        if previous_level.hot
+            && dnd::released(&ctx)
+            && let Some(dragged) = self.moving
+            && let Some(item) = moving_key(dragged)
+            && dnd::take(&ctx).is_some()
+        {
+            let to = parent.map(|f| f.id.clone());
+            let index = index_after(self.library, to.as_deref(), &current.id);
+            actions.push(Command::EditLibrary(LibraryEdit::Move { item, to, index }));
+            anim::since_trigger(&ctx, id.with("took"), true);
+            if let Some(pointer) = ctx.pointer_latest_pos() {
+                let to = Rect::from_center_size(previous_rect.left_center(), Vec2::splat(24.0));
+                swallow.start(&ctx, dragged, pointer, to);
+            }
+        }
+        CrumbActions {
+            back: previous_level.clicked,
+            over: previous_level.hot,
+        }
+    }
+
+    /// The button with the name of the previous level. The user can drag a playlist or folder of
+    /// this level to it: then it lights up, and it flashes when it receives the item.
+    fn previous_level(
+        &self,
+        ui: &mut Ui,
+        left_center: Pos2,
+        id: Id,
+        name: &str,
+        max_width: f32,
+    ) -> PreviousLevel {
+        let ctx = ui.ctx().clone();
+        let line = |painter: &Painter, color| {
+            let font = theme::strong(theme::FONT_TITLE);
+            single_line(painter, name, font, color, max_width)
+        };
+        let text = line(ui.painter(), theme::TEXT_DIM);
+        let top = left_center.y - text.size().y / 2.0 - 1.0;
+        let text_rect = Rect::from_min_size(pos2(left_center.x, top), text.size());
+        let button = text_rect.expand2(vec2(6.0, 4.0));
+
+        let is_target = self.moving.is_some();
         let pointer = ctx.pointer_latest_pos();
-        let hot = self.moving.is_some() && pointer.is_some_and(|p| button.expand(6.0).contains(p));
-        let glow = anim::tween_bool(&ctx, id.with("target"), self.moving.is_some(), 0.2);
+        let hot = is_target && pointer.is_some_and(|p| button.expand(6.0).contains(p));
+        let glow = anim::tween_bool(&ctx, id.with("target"), is_target, 0.2);
         let hot_t = anim::tween_bool(&ctx, id.with("hot"), hot, 0.12);
         let took = anim::since_trigger(&ctx, id.with("took"), false);
-        anim::keep_animating(&ctx, took, TOOK_POP);
-        let flash = if took < TOOK_POP {
-            1.0 - took / TOOK_POP
-        } else {
-            0.0
-        };
-        let response = widgets::custom_button(
-            &mut crumb_ui,
+        anim::keep_animating(&ctx, took, TOOK_POP_SECONDS);
+        let flash = (1.0 - took / TOOK_POP_SECONDS).max(0.0);
+        let mut response = widgets::custom_button(
+            ui,
             button,
             id,
-            &format!("Back to {previous}"),
+            &format!("Back to {name}"),
             true,
             |painter, button, hover, _press| {
                 let fill = 0.08 * glow + 0.14 * hot_t + 0.3 * flash;
@@ -121,91 +143,66 @@ impl Breadcrumb<'_> {
                     painter.rect(
                         button,
                         theme::RADIUS_SMALL,
-                        accent.gamma_multiply(fill),
+                        self.accent.gamma_multiply(fill),
                         Stroke::new(
                             1.0 + 0.5 * hot_t,
-                            accent.gamma_multiply(0.35 * glow + 0.55 * hot_t),
+                            self.accent.gamma_multiply(0.35 * glow + 0.55 * hot_t),
                         ),
                         StrokeKind::Inside,
                     );
                 }
                 let color = lerp_color(theme::TEXT_DIM, theme::TEXT, hover.max(hot_t));
-                let galley = single_line(
-                    painter,
-                    previous,
-                    previous_font.clone(),
-                    color,
-                    previous_max,
-                );
-                painter.galley(previous_rect.min, galley, color);
+                painter.galley(text_rect.min, line(painter, color), color);
             },
         );
-        let response = if previous_galley.elided {
-            response.on_hover_text(previous)
-        } else {
-            response
-        };
-
-        let chevron = pos2(previous_rect.right() + 11.0, rect.center().y - 1.5);
-        icons::chevron(crumb_ui.painter(), chevron, 12.0, true, theme::TEXT_FAINT);
-        let current_left = previous_rect.right() + 22.0;
-        let current_galley = single_line(
-            crumb_ui.painter(),
-            &current.name,
-            font,
-            theme::TEXT,
-            (detail_right - current_left).max(30.0),
-        );
-        let current_rect = Rect::from_min_size(
-            pos2(
-                current_left,
-                rect.center().y - current_galley.size().y / 2.0 - 2.0,
-            ),
-            current_galley.size(),
-        );
-        widgets::full_text_tooltip(
-            &crumb_ui,
-            current_rect,
-            id.with("current"),
-            &current_galley,
-            &current.name,
-        );
-        crumb_ui
-            .painter()
-            .galley(current_rect.min, current_galley, theme::TEXT);
-        widgets::a11y_label(
-            &crumb_ui,
-            current_rect,
-            Id::unique("playlists-title"),
-            &current.name,
-        );
-
-        // The user dropped an item on it: the item goes to the previous level, immediately after
-        // this folder.
-        if hot
-            && dnd::released(&ctx)
-            && let Some(dragged) = self.moving
-            && let Some(key) = moving_key(dragged)
-            && dnd::take(&ctx).is_some()
-        {
-            let to = parent.map(|f| f.id.clone());
-            let index = index_after(self.library, to.as_deref(), &current.id);
-            actions.push(Command::EditLibrary(LibraryEdit::Move {
-                item: key,
-                to,
-                index,
-            }));
-            anim::since_trigger(&ctx, id.with("took"), true);
-            if let Some(pointer) = pointer {
-                let to = Rect::from_center_size(previous_rect.left_center(), Vec2::splat(24.0));
-                swallow.start(&ctx, dragged, pointer, to);
-            }
+        if text.elided {
+            response = response.on_hover_text(name);
         }
-        CrumbActions {
-            back: response.clicked(),
-            over: hot,
+        PreviousLevel {
+            text: text_rect,
+            clicked: response.clicked(),
+            hot,
         }
     }
+}
+
+/// The previous level, as [`Breadcrumb::previous_level`] drew it.
+struct PreviousLevel {
+    text: Rect,
+    clicked: bool,
+    /// The dragged item is over it.
+    hot: bool,
+}
+
+/// The space between the names of the two levels.
+const CHEVRON_ROOM: f32 = 22.0;
+
+/// The previous level gets the part of `width` that the current level does not use (the current
+/// level keeps half or more). But it never gets less than a third.
+fn previous_max_width(ui: &Ui, width: f32, current: &str) -> f32 {
+    let font = theme::strong(theme::FONT_TITLE);
+    let current_width = ui
+        .painter()
+        .layout_no_wrap(current.to_owned(), font, theme::TEXT)
+        .size()
+        .x;
+    (width - CHEVRON_ROOM - current_width.min(width * 0.5)).max(width * 0.33)
+}
+
+fn show_current_level(ui: &Ui, area: Rect, id: Id, name: &str) {
+    let font = theme::strong(theme::FONT_TITLE);
+    let text = single_line(
+        ui.painter(),
+        name,
+        font,
+        theme::TEXT,
+        area.width().max(30.0),
+    );
+    let top = area.center().y - text.size().y / 2.0 - 2.0;
+    let rect = Rect::from_min_size(pos2(area.left(), top), text.size());
+    widgets::full_text_tooltip(ui, rect, id.with("current"), &text, name);
+    ui.painter().galley(rect.min, text, theme::TEXT);
+    widgets::a11y_label(ui, rect, Id::unique("playlists-title"), name);
 }
 
 #[cfg(test)]

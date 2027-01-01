@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use egui::{Align, Id, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+use egui::{Align, Context, Id, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 
 use super::creating::Creating;
 use super::drag::{ListDrag, add_command};
@@ -18,20 +18,16 @@ use crate::model::{Folder, LibraryEdit, Playlist};
 use crate::ui::anim::{self, ease_out_cubic};
 use crate::ui::context_menu::Target;
 use crate::ui::dnd::{self, DragItem, DragOrigin, DraggedFolder};
-use crate::ui::textures::{THUMB_PX, TextureCache};
+use crate::ui::textures::TextureCache;
 use crate::ui::widgets;
 
-/// The seconds for a row to glide to its position. The card of a new item makes the rows move
-/// faster (see [`NEW_CARD_SHIFT`]).
-const ROW_GLIDE: f32 = 0.32;
+const ROW_GLIDE_SECONDS: f32 = 0.32;
 
 /// What the list keeps from one frame to the next.
 #[derive(Default)]
 pub struct ListState {
-    /// The drop slot was on the screen in the last frame.
-    slot_shown: bool,
-    /// The card of a new item was in the list in the last frame.
-    new_card_shown: bool,
+    slot_was_shown: bool,
+    new_card_was_shown: bool,
     /// The position for the dragged item when it was last between rows. The slot stays there
     /// while the item is over a folder.
     last_drop: Option<usize>,
@@ -47,13 +43,11 @@ impl ListState {
         self.folder_rects.clear();
     }
 
-    /// No row shows.
     pub fn forget_folders(&mut self) {
         self.folder_rects.clear();
     }
 }
 
-/// What [`PlaylistsView::list`] draws.
 pub struct ListData<'a> {
     pub shown: &'a [Shown<'a>],
     pub by_id: &'a HashMap<&'a str, &'a Playlist>,
@@ -96,6 +90,55 @@ fn entries(
     entries
 }
 
+/// What all the rows of one frame share.
+struct ListFrame<'a> {
+    list: &'a ListData<'a>,
+    drag: &'a ListDrag,
+    /// The open folder (`None`: the first level).
+    level: Option<&'a str>,
+    /// The number of cards of playlists that Spotify creates, above the rows.
+    creating: usize,
+    /// The opacity of the card of a new item, until it fades out.
+    new_card: Option<f32>,
+    glide: f32,
+    slot: SlotState,
+}
+
+/// The slot for the dragged item. While the item is away (over the queue or a folder), the slot
+/// stays at its last position.
+struct SlotState {
+    id: Id,
+    alpha: f32,
+    just_appeared: bool,
+}
+
+impl ListFrame<'_> {
+    fn row_count(&self) -> usize {
+        self.list.shown.len() + self.creating + usize::from(self.new_card.is_some())
+    }
+
+    /// The rect of the row `entry` at `place`, and its opacity while it appears.
+    fn row_rect(&self, ui: &Ui, area: Rect, place: usize, entry: Entry, id: Id) -> (Rect, f32) {
+        let y_id = id.with("y");
+        let target = place as f32 * ROW_HEIGHT;
+        if entry == Entry::NewCard || (entry == Entry::Slot && self.slot.just_appeared) {
+            anim::set_tween_value(ui.ctx(), y_id, target);
+        }
+        let offset = anim::tween(ui.ctx(), y_id, target, self.glide);
+        let appear = match (entry, self.new_card) {
+            (Entry::NewCard, Some(alpha)) => alpha,
+            // It replaces the card of the new item without a change.
+            (Entry::Creating(_), _) => 1.0,
+            _ => row_appear(ui, id, place),
+        };
+        let rect = Rect::from_min_size(
+            pos2(area.left(), area.top() + offset),
+            vec2(area.width(), ROW_HEIGHT),
+        );
+        (rect, appear)
+    }
+}
+
 /// The position of a row on the screen.
 struct RowPlace {
     id: Id,
@@ -132,41 +175,18 @@ impl PlaylistsView {
         textures: &mut TextureCache,
         actions: &mut Vec<Command>,
     ) -> bool {
-        let (shown, data) = (list.shown, list.data);
         let ctx = ui.ctx().clone();
-        let drag = ListDrag::new(&ctx, content, shown, &self.list.folder_rects);
+        let drag = ListDrag::new(&ctx, content, list.shown, &self.list.folder_rects);
         // A drag removes the focus from the name field, which then closes. The card of a new item
         // would only be in the way.
         if drag.dragged.is_some() {
             self.naming.close_card();
         }
-        // The rows keep space for the card of a new item until it fades out.
-        let new_card = self.naming.card_alpha(&ctx);
-        // The rows make space for it (or close the gap) a bit faster than they glide in other
-        // cases.
-        let new_card_moved = new_card.is_some() != self.list.new_card_shown;
-        self.list.new_card_shown = new_card.is_some();
-        let glide = if new_card_moved {
-            NEW_CARD_SHIFT
-        } else {
-            ROW_GLIDE
-        };
-        let level = self.level.folder().map(ToOwned::to_owned);
-        // Their cards go above the rows (under the card of a new item).
-        let creating = self.creating.on_level(level.as_deref()).count();
-        let cards_above = creating as f32 * ROW_HEIGHT;
-
-        // The user drags an item of the list: it moves to where the user drops it.
         if drag.from.is_none() {
             self.list.last_drop = None;
         }
-        // The slot opens where the item would go. While the item is away (over the queue or a
-        // folder), the slot stays at its last position.
-        let slot_shown = drag.from.is_some();
-        let slot_id = Id::unique("playlists-drop-slot");
-        let slot_alpha = anim::tween_bool(&ctx, slot_id.with("alpha"), slot_shown, 0.2);
-        let slot_appeared = slot_shown && !self.list.slot_shown;
-        self.list.slot_shown = slot_shown;
+        let level = self.level.folder().map(ToOwned::to_owned);
+        let frame = self.list_frame(&ctx, list, &drag, level.as_deref());
         let mut outcome = Outcome {
             actions,
             over_playlist: false,
@@ -187,110 +207,7 @@ impl PlaylistsView {
             .id_salt(("playlists-scroll", &level))
             .auto_shrink([false, false])
             .show(&mut list_ui, |ui| {
-                let width = ui.available_width();
-                let rows = shown.len() + creating + usize::from(new_card.is_some());
-                let (area, _) = ui.allocate_exact_size(
-                    vec2(width, rows as f32 * ROW_HEIGHT + 8.0),
-                    Sense::hover(),
-                );
-
-                // Near the top or bottom edge, the list scrolls by itself.
-                if let Some(pointer) = drag.pointer_in
-                    && (drag.addable().is_some() || drag.from.is_some())
-                {
-                    dnd::autoscroll(ui, area, pointer.y);
-                }
-
-                let drop_to = drag.drop_to(
-                    shown.len(),
-                    area.top() + cards_above,
-                    &mut self.list.last_drop,
-                );
-                let slot = drop_to.or(drag.from);
-                let entries = entries(shown.len(), drag.from, slot, creating, new_card.is_some());
-                self.drop_item(ui, list, &drag, drop_to, area, outcome.actions);
-
-                for (place, entry) in entries.iter().enumerate() {
-                    let target_y = place as f32 * ROW_HEIGHT;
-                    let id = match entry {
-                        Entry::Item(index) => row_id(level.as_deref(), &shown[*index].key()),
-                        Entry::Slot => slot_id,
-                        Entry::NewCard => Id::unique("playlists-new-card"),
-                        Entry::Creating(index) => match self.creating_card(*index) {
-                            Some(creating) => creating.row_id(),
-                            None => continue,
-                        },
-                    };
-                    if (*entry == Entry::Slot && slot_appeared) || *entry == Entry::NewCard {
-                        anim::set_tween_value(&ctx, id.with("y"), target_y);
-                    }
-                    let offset = anim::tween(&ctx, id.with("y"), target_y, glide);
-                    // New rows (a level that opens, a new folder) fade in one after the other. The
-                    // card of a new item fades in and out by itself. The card of a playlist that
-                    // Spotify creates replaces it without a change.
-                    let appear = match (entry, new_card) {
-                        (Entry::NewCard, Some(alpha)) => alpha,
-                        (Entry::Creating(_), _) => 1.0,
-                        _ => row_appear(ui, id, place),
-                    };
-                    let rect = Rect::from_min_size(
-                        pos2(area.left(), area.top() + offset),
-                        vec2(width, ROW_HEIGHT),
-                    );
-                    if !ui.is_rect_visible(rect) {
-                        continue;
-                    }
-                    // New rows move up into position. The card of a new item moves down into
-                    // position, from the header above it.
-                    let rise = if *entry == Entry::NewCard { -6.0 } else { 6.0 };
-                    let shown_rect = rect.translate(vec2(0.0, rise * (1.0 - appear)));
-                    match entry {
-                        Entry::NewCard => {
-                            let named = self.naming.card(ui, shown_rect, id, appear, data.accent);
-                            outcome.named = outcome.named.take().or(named);
-                        }
-                        Entry::Creating(index) => {
-                            if let Some(creating) = self.creating_card(*index) {
-                                creating.card(ui, shown_rect, data.accent);
-                            }
-                        }
-                        Entry::Slot => dnd::drop_slot(
-                            ui,
-                            rect,
-                            slot_id,
-                            drag.moves_over() && drag.into.is_none(),
-                            slot_alpha,
-                            data.accent,
-                        ),
-                        Entry::Item(index) => {
-                            let place = RowPlace {
-                                id,
-                                index: *index,
-                                rect,
-                                shown_rect,
-                                appear,
-                            };
-                            match shown[*index] {
-                                Shown::Playlist(playlist) => self.playlist_entry(
-                                    ui,
-                                    &place,
-                                    playlist,
-                                    (data, &drag),
-                                    textures,
-                                    &mut outcome,
-                                ),
-                                Shown::Folder(folder) => self.folder_entry(
-                                    ui,
-                                    &place,
-                                    folder,
-                                    (list, &drag),
-                                    textures,
-                                    &mut outcome,
-                                ),
-                            }
-                        }
-                    }
-                }
+                self.rows(ui, &frame, textures, &mut outcome);
             });
         widgets::scroll_hints(&list_ui, &scrolled, (0.0, 0.0));
         let over = outcome.over_playlist || drag.moves_over();
@@ -302,12 +219,149 @@ impl PlaylistsView {
         } = outcome;
         self.list.folder_rects = folder_rects;
         if let Some(named) = named {
-            self.on_named(&ctx, named, data.library, actions);
+            self.on_named(&ctx, named, list.data.library, actions);
         }
         if let Some(folder) = opened {
             self.go_to(Some(folder), 1.0);
         }
         over
+    }
+
+    fn list_frame<'a>(
+        &mut self,
+        ctx: &Context,
+        list: &'a ListData<'a>,
+        drag: &'a ListDrag,
+        level: Option<&'a str>,
+    ) -> ListFrame<'a> {
+        let new_card = self.naming.card_alpha(ctx);
+        let new_card_moves_rows = new_card.is_some() != self.list.new_card_was_shown;
+        self.list.new_card_was_shown = new_card.is_some();
+
+        let slot_id = Id::unique("playlists-drop-slot");
+        let slot_was_shown = drag.from.is_some();
+        let slot_was_shown = std::mem::replace(&mut self.list.slot_was_shown, slot_was_shown);
+        ListFrame {
+            list,
+            drag,
+            level,
+            creating: self.creating.on_level(level).count(),
+            new_card,
+            glide: if new_card_moves_rows {
+                NEW_CARD_SHIFT
+            } else {
+                ROW_GLIDE_SECONDS
+            },
+            slot: SlotState {
+                id: slot_id,
+                alpha: anim::tween_bool(ctx, slot_id.with("alpha"), slot_was_shown, 0.2),
+                just_appeared: slot_was_shown && !slot_was_shown,
+            },
+        }
+    }
+
+    fn rows(
+        &mut self,
+        ui: &mut Ui,
+        frame: &ListFrame<'_>,
+        textures: &mut TextureCache,
+        outcome: &mut Outcome<'_>,
+    ) {
+        let &ListFrame { list, drag, .. } = frame;
+        let size = vec2(
+            ui.available_width(),
+            frame.row_count() as f32 * ROW_HEIGHT + 8.0,
+        );
+        let (area, _) = ui.allocate_exact_size(size, Sense::hover());
+        if let Some(pointer) = drag.pointer_in
+            && (drag.addable().is_some() || drag.from.is_some())
+        {
+            dnd::autoscroll(ui, area, pointer.y);
+        }
+
+        let cards_above = frame.creating as f32 * ROW_HEIGHT;
+        let drop_to = drag.drop_to(
+            list.shown.len(),
+            area.top() + cards_above,
+            &mut self.list.last_drop,
+        );
+        let entries = entries(
+            list.shown.len(),
+            drag.from,
+            drop_to.or(drag.from),
+            frame.creating,
+            frame.new_card.is_some(),
+        );
+        self.drop_item(ui, list, drag, drop_to, area, outcome.actions);
+
+        for (place, entry) in entries.into_iter().enumerate() {
+            let Some(id) = self.entry_id(frame, entry) else {
+                continue;
+            };
+            let (rect, appear) = frame.row_rect(ui, area, place, entry, id);
+            if ui.is_rect_visible(rect) {
+                self.entry(ui, frame, entry, (id, rect, appear), textures, outcome);
+            }
+        }
+    }
+
+    fn entry_id(&self, frame: &ListFrame<'_>, entry: Entry) -> Option<Id> {
+        match entry {
+            Entry::Item(index) => Some(row_id(frame.level, &frame.list.shown[index].key())),
+            Entry::Slot => Some(frame.slot.id),
+            Entry::NewCard => Some(Id::unique("playlists-new-card")),
+            Entry::Creating(index) => self.creating_card(index).map(Creating::row_id),
+        }
+    }
+
+    fn entry(
+        &mut self,
+        ui: &mut Ui,
+        frame: &ListFrame<'_>,
+        entry: Entry,
+        (id, rect, appear): (Id, Rect, f32),
+        textures: &mut TextureCache,
+        outcome: &mut Outcome<'_>,
+    ) {
+        let &ListFrame { list, drag, .. } = frame;
+        let accent = list.data.accent;
+        // New rows move up into position. The card of a new item moves down into position, from
+        // the header above it.
+        let rise = if entry == Entry::NewCard { -6.0 } else { 6.0 };
+        let shown_rect = rect.translate(vec2(0.0, rise * (1.0 - appear)));
+        match entry {
+            Entry::NewCard => {
+                let named = self.naming.card(ui, shown_rect, id, appear, accent);
+                outcome.named = outcome.named.take().or(named);
+            }
+            Entry::Creating(index) => {
+                if let Some(creating) = self.creating_card(index) {
+                    creating.card(ui, shown_rect, accent);
+                }
+            }
+            Entry::Slot => {
+                let receives_drop = drag.moves_over() && drag.into.is_none();
+                dnd::drop_slot(ui, rect, id, receives_drop, frame.slot.alpha, accent);
+            }
+            Entry::Item(index) => {
+                let place = RowPlace {
+                    id,
+                    index,
+                    rect,
+                    shown_rect,
+                    appear,
+                };
+                match list.shown[index] {
+                    Shown::Playlist(playlist) => {
+                        let context = (list.data, drag);
+                        self.playlist_entry(ui, &place, playlist, context, textures, outcome);
+                    }
+                    Shown::Folder(folder) => {
+                        self.folder_entry(ui, &place, folder, (list, drag), textures, outcome);
+                    }
+                }
+            }
+        }
     }
 
     /// The playlist that Spotify creates at `index` of the cards of this level.
@@ -350,7 +404,6 @@ impl PlaylistsView {
             && dnd::take(ctx).is_some()
         {
             let level = self.level.folder();
-            // It glides from the drop point to its position.
             dnd::glide_from_drop(
                 ctx,
                 row_id(level, &item),
@@ -378,36 +431,29 @@ impl PlaylistsView {
         let ctx = ui.ctx().clone();
         let time = ctx.input(|i| i.time);
         let dragged = drag.addable();
-        // The track goes here if the user drops it.
-        let target = dragged.is_some()
+        let receives_drop = dragged.is_some()
             && drag
                 .pointer
                 .is_some_and(|p| place.rect.contains(p) && ui.clip_rect().contains(p));
-        outcome.over_playlist |= target && playlist.editable;
+        outcome.over_playlist |= receives_drop && playlist.editable;
         // The ✓ shows after the add (the app can ask the user first).
-        if target
+        if receives_drop
             && dnd::released(&ctx)
             && dnd::take(&ctx).is_some()
             && let Some(item) = dragged
         {
             outcome.actions.extend(add_command(playlist, item));
         }
-        let cover = playlist
-            .cover
-            .as_deref()
-            .and_then(|url| textures.get(url, THUMB_PX, time));
-        let added = self
-            .added_at
-            .get(&playlist.id)
-            .map(|at| anim::elapsed_since(&ctx, *at));
+        let cover = textures.thumbnail(playlist.cover.as_deref(), time);
+        let added = self.recent_adds.seconds_since(&ctx, &playlist.id);
         let state = RowState {
-            target,
+            is_drop_target: receives_drop,
             dragging_track: dragged.is_some(),
-            selected: data.selected == Some(playlist.id.as_str()),
+            shows_tracks: data.selected == Some(playlist.id.as_str()),
             added,
             appear: place.appear,
-            new: false,
-            naming: false,
+            is_new: false,
+            name_is_edited: false,
             menu_open: self.playlist_menu.is_open_for(place.index),
         };
         let row = playlist_row(
@@ -453,10 +499,10 @@ impl PlaylistsView {
         outcome.folder_rects.push((folder.id.clone(), place.rect));
         let color = folder_color(folder, list.by_id, textures, time);
         let state = FolderRowState {
-            hot: drag.into.as_ref().is_some_and(|(id, _)| id == &folder.id),
+            is_drop_target: drag.into.as_ref().is_some_and(|(id, _)| id == &folder.id),
             dragging_track: drag.addable().is_some(),
-            holds_selected: data.selected.is_some_and(|id| folder.holds_playlist(id)),
-            renaming: self.naming.renames(&folder.id),
+            holds_open_playlist: data.selected.is_some_and(|id| folder.holds_playlist(id)),
+            name_is_edited: self.naming.renames(&folder.id),
             is_new: false,
             appear: place.appear,
         };
@@ -469,7 +515,7 @@ impl PlaylistsView {
             &state,
             data.accent,
         );
-        if state.renaming {
+        if state.name_is_edited {
             let named =
                 self.naming
                     .field(ui, place.shown_rect, row.title, Some(folder), data.accent);

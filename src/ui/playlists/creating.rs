@@ -12,13 +12,11 @@ use crate::ui::anim;
 pub struct CreatingPlaylists {
     /// Oldest first.
     playlists: Vec<Creating>,
-    /// The key of the next item.
     next_key: u64,
 }
 
 /// One of these playlists. Its card has «New playlist» under its name.
 pub struct Creating {
-    /// The key of its row.
     key: u64,
     name: String,
     /// The folder that showed when the user created it (`None`: the first level).
@@ -99,13 +97,13 @@ impl Creating {
     /// Its card: a row with «New playlist» under its name.
     pub fn card(&self, ui: &mut Ui, rect: Rect, accent: Color32) {
         let state = RowState {
-            target: false,
+            is_drop_target: false,
             dragging_track: false,
-            selected: false,
+            shows_tracks: false,
             added: None,
             appear: 1.0,
-            new: true,
-            naming: false,
+            is_new: true,
+            name_is_edited: false,
             menu_open: false,
         };
         let playlist = new_playlist(&self.name);

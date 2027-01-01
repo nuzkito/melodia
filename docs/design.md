@@ -273,7 +273,7 @@ not as font glyphs.
 
 A dark circle with a faint green glow. An eighth note and a thin border have a gradient from purple
 (`icon::PURPLE`, the complementary color of the app's green) through blue to green. The login screen
-turns the gradient one full turn every 5 s (`LOGO_TURN_PERIOD`), and it stays still without
+turns the gradient one full turn every 5 s (`LOGO_TURN_SECONDS`), and it stays still without
 animations.
 
 ## Accessibility

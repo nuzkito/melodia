@@ -22,8 +22,7 @@ use crate::util::plural;
 const WIDTH: f32 = 360.0;
 const BUTTON_HEIGHT: f32 = 36.0;
 const BUTTON_GAP: f32 = 8.0;
-/// The seconds for the dialog to fade out when it closes.
-const FADE: f32 = 0.15;
+const FADE_OUT_SECONDS: f32 = 0.15;
 
 /// A track to add to a playlist, at `index` of its tracks (at the end with `None`), as in
 /// [`crate::model::PlaylistEdit::Insert`].
@@ -54,7 +53,6 @@ impl AlbumAdd {
     }
 }
 
-/// The subject of the dialog.
 enum Asking {
     Track(PlaylistAdd),
     Album(AlbumAdd),
@@ -80,7 +78,6 @@ impl Confirmed {
         }
     }
 
-    /// The command that adds them.
     pub fn command(self) -> Command {
         match self {
             Self::Track(add) => PlaylistAdds::command(add),
@@ -92,7 +89,6 @@ impl Confirmed {
     }
 }
 
-/// The buttons of the dialog.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Choice {
     Cancel,
@@ -102,7 +98,6 @@ enum Choice {
     SkipRepeated,
 }
 
-/// The state of the dialog of repeated tracks.
 #[derive(Default)]
 pub struct PlaylistAdds {
     /// The tracks added from here to each playlist (id → URIs) after its last read. Thus, when the
@@ -209,7 +204,12 @@ impl PlaylistAdds {
     /// A click outside it cancels.
     pub fn show(&mut self, ctx: &Context, accent: Color32) {
         let asking = self.asking.is_some();
-        let opacity = anim::tween_bool(ctx, Id::unique("playlist-add-fade"), asking, FADE);
+        let opacity = anim::tween_bool(
+            ctx,
+            Id::unique("playlist-add-fade"),
+            asking,
+            FADE_OUT_SECONDS,
+        );
         if let Some(asking) = &self.asking {
             self.shown = Some((message(asking), buttons(asking)));
         } else if opacity <= 0.0 {
@@ -230,7 +230,6 @@ impl PlaylistAdds {
             .frame(outer)
             .show(ctx, |ui| {
                 ui.set_opacity(opacity);
-                // The window background, with the complementary color as the main color.
                 backdrop::framed(ui, Margin::same(20), accent, |ui| {
                     contents(ui, message, buttons, accent)
                 })
@@ -247,7 +246,6 @@ impl PlaylistAdds {
         }
     }
 
-    /// The command that adds `add`.
     pub fn command(add: PlaylistAdd) -> Command {
         Command::EditPlaylist {
             playlist: add.playlist,
@@ -259,7 +257,6 @@ impl PlaylistAdds {
     }
 }
 
-/// The text of the dialog.
 fn message(asking: &Asking) -> String {
     match asking {
         Asking::Track(add) => format!(
@@ -287,7 +284,6 @@ fn message(asking: &Asking) -> String {
     }
 }
 
-/// A button of the dialog.
 #[derive(Clone)]
 struct Button {
     choice: Choice,
@@ -365,7 +361,6 @@ fn contents(ui: &mut Ui, message: &str, buttons: &[Button], accent: Color32) -> 
     ui.add_space(20.0);
 
     let (row, _) = ui.allocate_exact_size(vec2(WIDTH, BUTTON_HEIGHT), Sense::hover());
-    // Aligned on the right, in order.
     let mut left = row.right() + BUTTON_GAP
         - buttons
             .iter()

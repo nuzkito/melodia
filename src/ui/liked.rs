@@ -25,8 +25,7 @@ use crate::spotify::LIBRARY_BATCH;
 /// new rows together.
 const CHECK_EVERY: f64 = 0.2;
 
-/// The seconds for a heart to shatter, when the track leaves «Liked Songs».
-const SHATTER_TIME: f32 = 0.55;
+const SHATTER_SECONDS: f32 = 0.55;
 /// The time in that period when the empty heart starts to come back, and the duration.
 const REAPPEAR_AT: f32 = 0.3;
 const REAPPEAR_TIME: f32 = 0.25;
@@ -98,10 +97,9 @@ pub fn heart_button(
     let ctx = ui.ctx().clone();
     let liked = state(&ctx, &track.uri) == Some(true);
     let fill = anim::tween_bool(&ctx, id.with("liked"), liked, 0.22);
-    // The seconds after the heart last went in or out. Only "out" is important.
-    let broken = anim::since_change(&ctx, id.with("broken"), liked, false);
-    let shattering = !liked && broken < SHATTER_TIME;
-    anim::keep_animating(&ctx, broken, SHATTER_TIME);
+    let since_change = anim::since_change(&ctx, id.with("broken"), liked, false);
+    let shattering = !liked && since_change < SHATTER_SECONDS;
+    anim::keep_animating(&ctx, since_change, SHATTER_SECONDS);
     let visible = if shattering { 1.0 } else { shown.max(fill) } * alpha;
     let pop = 1.0 + 0.25 * (fill * std::f32::consts::PI).sin();
     // The opening of the crack, and the color of the heart, before the click.
@@ -119,9 +117,9 @@ pub fn heart_button(
                 17.0,
                 before.gamma_multiply(alpha),
                 split,
-                broken / SHATTER_TIME,
+                since_change / SHATTER_SECONDS,
             );
-            let back = ((broken - REAPPEAR_AT) / REAPPEAR_TIME).clamp(0.0, 1.0);
+            let back = ((since_change - REAPPEAR_AT) / REAPPEAR_TIME).clamp(0.0, 1.0);
             if back > 0.0 {
                 let size = 17.0 * anim::lerp(0.5, 1.0, anim::ease_out_back(back));
                 icons::heart(p, c, size, 0.0, color.gamma_multiply(back * alpha));

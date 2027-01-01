@@ -106,7 +106,6 @@ fn update_settings(config_dir: &Path, change: impl FnOnce(&mut Settings)) -> io:
     write_private_file(&path, &json)
 }
 
-/// Keeps the volume for the next time the app opens.
 pub fn save_volume(config_dir: &Path, percent: u8) -> io::Result<()> {
     update_settings(config_dir, |settings| {
         settings.volume = Some(percent.min(100));
@@ -156,7 +155,6 @@ pub fn save_resume_point(config_dir: &Path, point: Option<&ResumePoint>) -> io::
 }
 
 impl AppConfig {
-    /// Reads the configuration from the process environment and arguments.
     pub fn load() -> Self {
         let args: Vec<String> = std::env::args().collect();
         Self::from_env(|key| std::env::var(key).ok(), &args)

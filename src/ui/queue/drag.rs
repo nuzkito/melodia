@@ -13,7 +13,6 @@ use crate::ui::dnd::{self, DragItem, DragOrigin, Dragged};
 pub struct Dragging {
     pub dragged: Arc<Dragged>,
     pub pointer: Pos2,
-    /// The pointer is over the queue.
     pub over: bool,
     /// The dragged track is the track at this index of the full queue (see [`whole_queue`]): the
     /// user moves it. `None` for a queued track that cannot move (see [`can_move`]): the user can

@@ -2,30 +2,27 @@
 
 use egui::{Color32, CursorIcon, Id, Rect, Role, Sense, Ui, WidgetInfo, pos2};
 
-use super::row::{RowActions, drag_start, row_background, row_text, thumb_rect};
+use super::row::{RowActions, row_background, row_label, row_text, thumb_rect, title_color};
 use crate::model::Playlist;
-use crate::ui::anim::{self, ease_out_cubic, lerp, lerp_color};
+use crate::ui::anim::{self, lerp};
 use crate::ui::dnd;
 use crate::ui::icons;
+use crate::ui::recent_adds;
 use crate::ui::textures::Cover;
-use crate::ui::theme;
 use crate::ui::widgets;
 
 pub struct RowState {
-    /// A dragged track is over this row.
-    pub target: bool,
+    pub is_drop_target: bool,
     /// The user drags a track to some position.
     pub dragging_track: bool,
-    /// Its tracks show.
-    pub selected: bool,
+    pub shows_tracks: bool,
     /// The seconds after the user dropped a track here, for the ✓.
     pub added: Option<f32>,
     /// The progress of its fade-in (0..1).
     pub appear: f32,
     /// Spotify did not create it yet: «New playlist» shows under its name, and it does nothing.
-    pub new: bool,
-    /// The user edits its name: the field is on its line in place of the name.
-    pub naming: bool,
+    pub is_new: bool,
+    pub name_is_edited: bool,
     /// Its menu (right click) is open: it stays lit, as on hover.
     pub menu_open: bool,
 }
@@ -43,13 +40,13 @@ pub fn playlist_row(
 ) -> RowActions {
     let ctx = ui.ctx().clone();
     let dragging = dnd::is_dragging(&ctx);
-    let sense = if state.new {
+    let sense = if state.is_new {
         Sense::hover()
     } else {
         Sense::click_and_drag()
     };
     let mut response = ui.interact(rect, id, sense);
-    if !dragging && !state.new {
+    if !dragging && !state.is_new {
         response = response.on_hover_cursor(CursorIcon::PointingHand);
         if !playlist.editable {
             response = response.on_hover_text(format!(
@@ -58,18 +55,9 @@ pub fn playlist_row(
             ));
         }
     }
-    let subtitle = subtitle(playlist, state.new);
+    let subtitle = subtitle(playlist, state.is_new);
     response.widget_info(|| {
-        WidgetInfo::labeled(
-            Role::Label,
-            true,
-            if playlist.name.is_empty() {
-                // A new playlist, before it has a name.
-                format!("{subtitle}, no name yet")
-            } else {
-                format!("{} — {}", playlist.name, subtitle)
-            },
-        )
+        WidgetInfo::labeled(Role::Label, true, row_label(&playlist.name, &subtitle))
     });
 
     // Tab goes to the row and Enter opens it (egui changes Enter into a click).
@@ -84,18 +72,17 @@ pub fn playlist_row(
     let hot = anim::tween_bool(
         &ctx,
         id.with("target"),
-        state.target && playlist.editable,
+        state.is_drop_target && playlist.editable,
         0.12,
     );
-    // While the user drags a track, the playlists that cannot receive it become dim.
-    let dim = anim::tween_bool(
+    let dim_if_not_droppable = anim::tween_bool(
         &ctx,
         id.with("dim"),
         state.dragging_track && !playlist.editable,
         0.2,
     );
-    let alpha = lerp(1.0, 0.35, dim) * state.appear;
-    let selected = anim::tween_bool(&ctx, id.with("selected"), state.selected, 0.18);
+    let alpha = lerp(1.0, 0.35, dim_if_not_droppable) * state.appear;
+    let selected = anim::tween_bool(&ctx, id.with("selected"), state.shows_tracks, 0.18);
 
     let mut painter = ui.painter().clone();
     painter.multiply_opacity(alpha);
@@ -104,30 +91,13 @@ pub fn playlist_row(
     let thumb = thumb_rect(rect);
     widgets::paint_playlist_cover(ui, thumb, cover, alpha);
 
-    // ＋ while a track is over it, then ✓ after the drop.
-    let check = state.added.map_or(0.0, |t| {
-        if t < 1.4 {
-            ease_out_cubic(t / 0.25)
-        } else {
-            1.0 - ease_out_cubic((t - 1.4) / 0.25)
-        }
-    });
-    if state.added.is_some_and(|t| t < 1.7) {
-        ctx.request_repaint();
-    }
+    let check = recent_adds::check_visibility(state.added);
+    recent_adds::keep_check_animating(&ctx, state.added);
     let badge = hot.max(check);
     let badge_width = if badge > 0.01 { 30.0 } else { 0.0 };
 
     let text_left = thumb.right() + widgets::ROW_TEXT_GAP;
     let text_width = (rect.right() - 10.0 - badge_width - text_left).max(30.0);
-    let title_color = lerp_color(theme::TEXT, accent, 0.6 * hot);
-    // While the user types the name, the layout includes the name but it is not visible. The
-    // field is on its line, above it.
-    let title_color = if state.naming {
-        Color32::TRANSPARENT
-    } else {
-        title_color
-    };
     let title = row_text(
         ui,
         id,
@@ -137,7 +107,7 @@ pub fn playlist_row(
         text_width,
         &playlist.name,
         &subtitle,
-        title_color,
+        title_color(accent, hot, state.name_is_edited),
     );
 
     if badge > 0.01 {
@@ -153,7 +123,7 @@ pub fn playlist_row(
         clicked: response.clicked(),
         menu_at,
         title,
-        drag_from: drag_start(&ctx, &response),
+        drag_from: dnd::grab_point(&response),
     }
 }
 

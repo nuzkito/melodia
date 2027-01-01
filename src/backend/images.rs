@@ -19,7 +19,6 @@ pub enum FetchImageError {
     Task(#[from] tokio::task::JoinError),
 }
 
-/// Downloads and decodes an image, scaled down to fit in `max_px`.
 pub async fn fetch_image(
     http: &reqwest::Client,
     url: &str,
@@ -69,30 +68,29 @@ pub fn accent_color(image: &RgbaImage) -> Option<[u8; 3]> {
         opaque_pixels += 1.0;
         let rgb = [pixel[0], pixel[1], pixel[2]];
         let (hue, saturation, lightness) = rgb_to_hsl(rgb);
-        // Prefer saturated pixels with medium lightness.
-        let weight = saturation * saturation * (1.0 - (lightness - 0.5).abs() * 2.0).max(0.0);
-        if weight <= 0.0 {
+        let vividness = saturation * saturation * (1.0 - (lightness - 0.5).abs() * 2.0).max(0.0);
+        if vividness <= 0.0 {
             continue;
         }
         let bin = ((hue * BINS as f32) as usize).min(BINS - 1);
-        bins[bin].0 += weight;
+        bins[bin].0 += vividness;
         for (sum, value) in bins[bin].1.iter_mut().zip(rgb) {
-            *sum += f32::from(value) * weight;
+            *sum += f32::from(value) * vividness;
         }
     }
     if opaque_pixels == 0.0 {
         return None;
     }
 
-    let (weight, sum) = bins
+    let (vividness, sum) = bins
         .iter()
         .copied()
         .max_by(|a, b| a.0.total_cmp(&b.0))
         .unwrap_or_default();
-    if weight < opaque_pixels * 0.02 {
+    if vividness < opaque_pixels * 0.02 {
         return Some(NEUTRAL_ACCENT);
     }
-    let average = sum.map(|channel| (channel / weight).round().clamp(0.0, 255.0) as u8);
+    let average = sum.map(|channel| (channel / vividness).round().clamp(0.0, 255.0) as u8);
     let (hue, saturation, lightness) = rgb_to_hsl(average);
     Some(hsl_to_rgb(
         hue,

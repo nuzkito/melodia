@@ -108,8 +108,6 @@ impl AccountMenu {
             .constrain(true)
             .show(ctx, |ui| {
                 ui.set_opacity(open);
-                // As the dialogs: the window background, with the complementary color as the main
-                // color.
                 egui::Frame::new()
                     .corner_radius(theme::RADIUS_LARGE)
                     .shadow(ctx.global_style().visuals.popup_shadow)
@@ -164,7 +162,6 @@ impl AccountMenu {
     }
 }
 
-/// A thin horizontal line between groups of rows.
 fn separator(ui: &mut Ui) {
     let (line, _) = ui.allocate_exact_size(vec2(MENU_WIDTH, 9.0), Sense::hover());
     ui.painter().hline(

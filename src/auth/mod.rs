@@ -98,7 +98,6 @@ pub fn authorize_url(
     url.into()
 }
 
-/// Exchanges the authorization code for an access and a refresh token.
 pub async fn exchange_code(
     http: &reqwest::Client,
     accounts_base: &str,

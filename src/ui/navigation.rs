@@ -27,7 +27,6 @@ const MAX_PLACES: usize = 100;
 #[derive(Debug)]
 pub struct History {
     places: Vec<Place>,
-    /// The index of the place that shows.
     index: usize,
 }
 

@@ -19,7 +19,6 @@ use crate::ui::textures::Cover;
 use crate::ui::theme;
 use crate::ui::widgets::{self, a11y_label};
 
-/// The state of the card.
 #[derive(Default)]
 pub struct CurrentCard {
     seek: SeekBar,
@@ -38,9 +37,7 @@ struct LeavingCard {
     is_playing: bool,
 }
 
-/// The contents of a card.
 pub struct Card<'a> {
-    /// Its row id.
     pub id: Id,
     /// `None`: the placeholder of the empty queue.
     pub track: Option<&'a Track>,
@@ -56,8 +53,7 @@ pub struct CardStyle {
     pub morph: f32,
     /// Pinned to the top or the bottom of the list (it floats over the rows).
     pub pinned: bool,
-    /// The motion (0..1) of the equalizer.
-    pub playing: f32,
+    pub equalizer_motion: f32,
     pub accent: Color32,
     pub time: f64,
 }
@@ -80,7 +76,7 @@ impl Card<'_> {
             morph: style.morph,
             alpha: style.alpha,
             lift,
-            playing: style.playing,
+            equalizer_motion: style.equalizer_motion,
             accent: style.accent,
             time: style.time,
         };
@@ -156,12 +152,7 @@ impl CurrentCard {
             if !dnd::is_dragging(&ctx) {
                 response = response.on_hover_cursor(egui::CursorIcon::Grab);
             }
-            // The point where the button went down, as for the other rows.
-            if response.drag_started() {
-                grab = ctx
-                    .input(|i| i.pointer.press_origin())
-                    .or(response.interact_pointer_pos());
-            }
+            grab = dnd::grab_point(&response);
             card.links(ui, rect, track, &layout);
         }
 
@@ -283,7 +274,6 @@ impl CardControls<'_> {
         // px right of the transport center at this scale). In a narrow queue, only the speaker
         // fits: it goes in the gap between that button and the right edge.
         let next_right = transport_x + 72.0;
-        // Aligned with the right end of the seek bar.
         let volume_right = seek.right();
         let volume_left = if volume_right - (next_right + 20.0) >= VolumeSlider::MIN_WIDTH {
             next_right + 20.0
@@ -316,7 +306,7 @@ mod tests {
             alpha: 1.0,
             morph,
             pinned: false,
-            playing: 0.0,
+            equalizer_motion: 0.0,
             accent: theme::DEFAULT_ACCENT,
             time: 0.0,
         }

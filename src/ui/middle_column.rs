@@ -45,7 +45,6 @@ enum Panel {
 impl Panel {
     const ALL: [Self; 4] = [Self::Search, Self::Playlist, Self::Album, Self::Artist];
 
-    /// The id of its animation.
     fn id(self) -> Id {
         Id::unique(match self {
             Self::Search => "search-open",
@@ -250,7 +249,6 @@ impl MiddleColumn {
         }
     }
 
-    /// Draws one panel. Returns true if a dragged track is over it, and it accepts the track.
     fn panel(
         &mut self,
         ui: &mut Ui,

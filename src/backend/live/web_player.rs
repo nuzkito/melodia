@@ -109,7 +109,6 @@ impl LiveBackend {
         self.set_web_status(WebPlayerStatus::Failed(message));
     }
 
-    /// Cancels a play request that waits for the web player.
     fn drop_pending_play(&mut self) {
         if self.web_pending.take().is_some() {
             self.sink.toast(

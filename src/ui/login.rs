@@ -8,7 +8,7 @@ use std::f32::consts::TAU;
 use egui::epaint::{Mesh, Vertex};
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{
-    Align, Color32, ColorImage, Context, Id, OpenUrl, Rect, Shape, TextFormat, TextureHandle,
+    Align, Color32, ColorImage, Context, Id, OpenUrl, Pos2, Rect, Shape, TextFormat, TextureHandle,
     TextureOptions, Ui, Vec2, pos2, vec2,
 };
 
@@ -22,8 +22,7 @@ use crate::config::{SPOTIFY_DASHBOARD_URL, is_valid_client_id};
 use crate::icon;
 
 const COLUMN_WIDTH: f32 = 420.0;
-/// The seconds for the gradient of the logo to make a full turn.
-const LOGO_TURN_PERIOD: f32 = 5.0;
+const LOGO_TURN_SECONDS: f32 = 5.0;
 /// A mesh colors the note and border of the logo. It has this number of squares on each side, and
 /// its corners get the color of the gradient at that point.
 const LOGO_MESH_STEPS: usize = 24;
@@ -37,21 +36,18 @@ const SPOTIFY_LOGO_PX: u32 = 3 * SPOTIFY_LOGO_WIDTH as u32;
 pub struct LoginView {
     client_id: String,
     editing_client_id: bool,
-    /// The user pushed "Connect", and the backend did not answer yet.
-    connecting: bool,
+    waiting_for_backend: bool,
     opened_url: Option<String>,
     /// The time when the gradient of the logo started to turn, and the time of the last draw of
     /// the screen. Each time the screen appears, it starts again from the colors of the app icon.
     turn_start: f64,
     last_shown: Option<f64>,
-    /// The textures of the logo, after [`Self::load_logo`].
     logo: Option<LogoTextures>,
 }
 
 impl LoginView {
-    /// Responds to a new auth status from the backend.
     pub fn on_status(&mut self, status: &AuthStatus, ctx: &Context) {
-        self.connecting = false;
+        self.waiting_for_backend = false;
         match status {
             AuthStatus::WaitingForBrowser { auth_url, .. } => {
                 if self.opened_url.as_ref() != Some(auth_url) {
@@ -108,186 +104,143 @@ impl LoginView {
     ) {
         let ctx = ui.ctx().clone();
         self.load_logo(&ctx);
-        let time = ctx.input(|i| i.time);
         let width = COLUMN_WIDTH.min(rect.width() - 48.0);
         let content_height = if self.editing_client_id { 560.0 } else { 420.0 };
         let top = rect.top() + ((rect.height() - content_height) / 2.0).max(24.0);
-        let cx = rect.center().x;
-        let painter = ui.painter().clone();
-
-        // The entrance animation of the full column.
-        let elapsed = anim::since_change(&ctx, Id::unique("login-enter"), (), true);
-        anim::keep_animating(&ctx, elapsed, 0.6);
-        let enter = |delay: f32| ease_out_cubic((elapsed - delay) / 0.45);
-
-        // Logo: the app icon, with its gradient that turns.
-        let logo_size = 84.0;
-        let t = enter(0.0);
-        let logo_rect = Rect::from_center_size(
-            pos2(cx, top + logo_size / 2.0 + (1.0 - t) * 10.0),
-            Vec2::splat(logo_size * (0.9 + 0.1 * t)),
+        let column = Rect::from_min_max(
+            pos2(rect.center().x - width / 2.0, top),
+            pos2(rect.center().x + width / 2.0, rect.bottom()),
         );
-        if self.last_shown.is_none_or(|last| time - last > 0.5) {
+        let entrance = Entrance::new(&ctx);
+
+        let logo_bottom = self.show_logo(ui, column.center_top(), entrance.progress(0.0));
+        let titles_bottom = show_titles(ui, column, logo_bottom + 26.0, demo, &entrance);
+
+        let alpha = entrance.progress(0.16);
+        let mut column_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(column.with_min_y(titles_bottom + 34.0))
+                .layout(egui::Layout::top_down(Align::Center)),
+        );
+        column_ui.multiply_opacity(alpha);
+        self.show_status(&mut column_ui, status, demo, width, actions);
+
+        let footer = pos2(rect.center().x, rect.bottom() - 34.0);
+        if demo {
+            show_demo_footer(ui, footer, width, alpha);
+        } else {
+            self.show_premium_footer(ui, footer, width, alpha);
+        }
+    }
+
+    /// The app icon under `top`, with its gradient that turns. Returns its bottom edge.
+    fn show_logo(&mut self, ui: &Ui, top: Pos2, entrance: f32) -> f32 {
+        const SIZE: f32 = 84.0;
+        let ctx = ui.ctx();
+        let rect = Rect::from_center_size(
+            top + vec2(0.0, SIZE / 2.0 + (1.0 - entrance) * 10.0),
+            Vec2::splat(SIZE * (0.9 + 0.1 * entrance)),
+        );
+        let angle = self.logo_angle(ctx);
+        if let Some(logo) = &self.logo {
+            paint_logo(ui, rect, logo, angle, entrance);
+        }
+        anim::request_slow_frame(ctx);
+        rect.bottom()
+    }
+
+    /// The turn of the gradient of the logo, in radians (see «App icon» in `docs/design.md`).
+    fn logo_angle(&mut self, ctx: &Context) -> f32 {
+        let time = ctx.input(|i| i.time);
+        let screen_reappeared = self.last_shown.is_none_or(|last| time - last > 0.5);
+        if screen_reappeared {
             self.turn_start = time;
         }
         self.last_shown = Some(time);
-        // The gradient turns (see «App icon» in `docs/design.md`). It is infinite with
-        // animations off (tests), and then it stays as the icon.
-        let elapsed = anim::elapsed_since(&ctx, self.turn_start);
-        let angle = if elapsed.is_finite() {
-            (elapsed / LOGO_TURN_PERIOD).fract() * TAU
-        } else {
+        let elapsed = anim::elapsed_since(ctx, self.turn_start);
+        let animations_off = elapsed.is_infinite();
+        if animations_off {
             0.0
-        };
-        if let Some(logo) = &self.logo {
-            paint_logo(ui, logo_rect, logo, angle, t);
-        }
-        anim::request_frame_after(&ctx, std::time::Duration::from_millis(33));
-
-        let mut y = logo_rect.bottom() + 26.0;
-        let t = enter(0.06);
-        let title = single_line(
-            &painter,
-            "Melodia",
-            theme::strong(theme::FONT_HERO),
-            theme::TEXT,
-            width,
-        );
-        let title_rect = paint_galley(&painter, title, cx, y + (1.0 - t) * 8.0, Align::Center, t);
-        a11y_label(ui, title_rect, Id::unique("login-title"), "Melodia");
-        y = title_rect.bottom() + 6.0;
-        let subtitle = if demo {
-            "Demo mode: sample data, no Spotify account needed."
         } else {
-            "Your Spotify music, without distractions."
-        };
-        let galley = single_line(
-            &painter,
-            subtitle,
-            theme::regular(theme::FONT_BODY),
-            theme::TEXT_DIM,
-            width,
-        );
-        y = paint_galley(
-            &painter,
-            galley,
-            cx,
-            y + (1.0 - enter(0.1)) * 8.0,
-            Align::Center,
-            enter(0.1),
-        )
-        .bottom()
-            + 34.0;
+            (elapsed / LOGO_TURN_SECONDS).fract() * TAU
+        }
+    }
 
-        let column = Rect::from_min_size(pos2(cx - width / 2.0, y), vec2(width, rect.bottom() - y));
-        let alpha = enter(0.16);
-        let mut ui = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(column)
-                .layout(egui::Layout::top_down(Align::Center)),
-        );
-        ui.multiply_opacity(alpha);
-
+    /// The part of the screen that depends on the auth status.
+    fn show_status(
+        &mut self,
+        ui: &mut Ui,
+        status: &AuthStatus,
+        demo: bool,
+        width: f32,
+        actions: &mut Vec<Command>,
+    ) {
+        let time = ui.input(|i| i.time);
         match status {
             AuthStatus::WaitingForBrowser {
                 auth_url,
                 redirect_uri,
-            } => {
-                Self::waiting_for_browser(&mut ui, auth_url, redirect_uri, time, actions);
-            }
+            } => Self::waiting_for_browser(ui, auth_url, redirect_uri, time, actions),
             AuthStatus::LoggedOut {
                 error,
                 redirect_uri,
                 client_id,
             } => {
                 if let Some(error) = error {
-                    wrapped_text(
-                        &mut ui,
-                        error,
-                        theme::regular(theme::FONT_BODY),
-                        theme::DANGER,
-                        width,
-                    );
+                    let font = theme::regular(theme::FONT_BODY);
+                    wrapped_text(ui, error, font, theme::DANGER, width);
                     ui.add_space(16.0);
                 }
                 if self.editing_client_id || client_id.is_none() {
-                    self.client_id_form(&mut ui, redirect_uri, width);
+                    self.client_id_form(ui, redirect_uri, width);
                 }
-                self.connect_button(&mut ui, time, demo, actions);
+                self.connect_button(ui, time, demo, actions);
                 if !self.editing_client_id && !demo {
                     ui.add_space(10.0);
-                    if text_button(
-                        &mut ui,
-                        Id::unique("change-client-id"),
-                        "Change Client ID",
-                        theme::regular(theme::FONT_BODY),
-                    )
-                    .clicked()
-                    {
-                        self.editing_client_id = true;
-                    }
+                    self.editing_client_id =
+                        body_text_button(ui, "change-client-id", "Change Client ID");
                 }
             }
             AuthStatus::Starting | AuthStatus::LoggedIn { .. } => {}
         }
+    }
 
-        let footer_top = rect.bottom() - 34.0;
-        if demo {
-            // Demo mode is only for development. It has no Spotify content, so it has no Spotify
-            // logo.
-            let galley = single_line(
-                &painter,
-                "The demo's songs, albums and artists are made up.",
-                theme::regular(theme::FONT_SMALL),
-                theme::TEXT_FAINT,
-                width,
-            );
-            paint_galley(&painter, galley, cx, footer_top, Align::Center, alpha);
-        } else {
-            // «Playing music requires Spotify Premium.» with Spotify's logo in place of the word.
-            // This is also the attribution that its guidelines ask for. The words keep the clear
-            // space of the logo (half the height of the icon) on each side.
+    /// «Playing music requires Spotify Premium.» with Spotify's logo in place of the word. This is
+    /// also the attribution that its guidelines ask for.
+    fn show_premium_footer(&self, ui: &Ui, top_center: Pos2, width: f32, alpha: f32) {
+        let painter = ui.painter();
+        let words = |text| {
             let font = theme::regular(theme::FONT_SMALL);
-            let before = single_line(
-                &painter,
-                "Playing music requires",
-                font.clone(),
-                theme::TEXT_FAINT,
-                width,
-            );
-            let after = single_line(&painter, "Premium.", font, theme::TEXT_FAINT, width);
-            let logo_size = vec2(
-                SPOTIFY_LOGO_WIDTH,
-                SPOTIFY_LOGO_WIDTH / spotify_logo::ASPECT,
-            );
-            let clear_space = logo_size.y * spotify_logo::ICON_HEIGHT / 2.0;
-            let line_width =
-                before.size().x + clear_space + logo_size.x + clear_space + after.size().x;
-            let left = cx - line_width / 2.0;
-            let text_middle = footer_top + before.size().y / 2.0;
-            let before_rect = paint_galley(&painter, before, left, footer_top, Align::Min, alpha);
-            let spotify_rect = Rect::from_min_size(
-                pos2(
-                    before_rect.right() + clear_space,
-                    text_middle - logo_size.y / 2.0,
-                ),
-                logo_size,
-            );
-            if let Some(logo) = &self.logo {
-                egui::Image::from_texture(egui::load::SizedTexture::from_handle(&logo.spotify))
-                    .tint(Color32::WHITE.gamma_multiply(alpha))
-                    .paint_at(&ui, spotify_rect);
-            }
-            a11y_label(&ui, spotify_rect, Id::unique("spotify-logo"), "Spotify");
-            paint_galley(
-                &painter,
-                after,
-                spotify_rect.right() + clear_space,
-                footer_top,
-                Align::Min,
-                alpha,
-            );
+            single_line(painter, text, font, theme::TEXT_FAINT, width)
+        };
+        let (before, after) = (words("Playing music requires"), words("Premium."));
+        let logo_size = vec2(
+            SPOTIFY_LOGO_WIDTH,
+            SPOTIFY_LOGO_WIDTH / spotify_logo::ASPECT,
+        );
+        // The guidelines ask for this space around the logo: half the height of its icon.
+        let clear_space = logo_size.y * spotify_logo::ICON_HEIGHT / 2.0;
+        let line_width = before.size().x + clear_space + logo_size.x + clear_space + after.size().x;
+        let left = top_center.x - line_width / 2.0;
+        let top = top_center.y;
+        let text_middle = top + before.size().y / 2.0;
+
+        let before_rect = paint_galley(painter, before, left, top, Align::Min, alpha);
+        let logo_rect = Rect::from_min_size(
+            pos2(
+                before_rect.right() + clear_space,
+                text_middle - logo_size.y / 2.0,
+            ),
+            logo_size,
+        );
+        if let Some(logo) = &self.logo {
+            egui::Image::from_texture(egui::load::SizedTexture::from_handle(&logo.spotify))
+                .tint(Color32::WHITE.gamma_multiply(alpha))
+                .paint_at(ui, logo_rect);
         }
+        a11y_label(ui, logo_rect, Id::unique("spotify-logo"), "Spotify");
+        let after_left = logo_rect.right() + clear_space;
+        paint_galley(painter, after, after_left, top, Align::Min, alpha);
     }
 
     fn client_id_form(&mut self, ui: &mut Ui, redirect_uri: &str, width: f32) {
@@ -329,91 +282,15 @@ impl LoginView {
         }
         ui.add_space(14.0);
 
-        // Help: where to get the Client ID, and which Redirect URI to register.
-        ui.horizontal_wrapped(|ui| {
-            ui.set_max_width(width);
-            ui.spacing_mut().item_spacing.x = 4.0;
-            let help = egui::RichText::new("Create an app at")
-                .color(theme::TEXT_FAINT)
-                .font(theme::regular(theme::FONT_BODY));
-            ui.label(help);
-            ui.hyperlink_to(
-                egui::RichText::new("developer.spotify.com").font(theme::regular(theme::FONT_BODY)),
-                SPOTIFY_DASHBOARD_URL,
-            );
-            ui.label(
-                egui::RichText::new("(Web API) and add this Redirect URI:")
-                    .color(theme::TEXT_FAINT)
-                    .font(theme::regular(theme::FONT_BODY)),
-            );
-        });
+        client_id_help(ui, width);
         ui.add_space(8.0);
-        let (uri_rect, _) = ui.allocate_exact_size(vec2(width, 38.0), egui::Sense::hover());
-        let painter = ui.painter();
-        painter.rect_filled(uri_rect, theme::RADIUS_MEDIUM, Color32::from_white_alpha(8));
-        let galley = single_line(
-            painter,
-            redirect_uri,
-            egui::FontId::monospace(theme::FONT_BODY),
-            theme::TEXT,
-            width - 110.0,
-        );
-        painter.galley(
-            pos2(
-                uri_rect.left() + 12.0,
-                uri_rect.center().y - galley.size().y / 2.0,
-            ),
-            galley,
-            theme::TEXT,
-        );
-        a11y_label(
-            ui,
-            uri_rect.shrink2(vec2(60.0, 0.0)),
-            Id::unique("redirect-uri"),
-            redirect_uri,
-        );
-        let copied = anim::since_trigger(ui.ctx(), Id::unique("uri-copied"), false);
-        let button_rect = Rect::from_min_max(
-            pos2(uri_rect.right() - 92.0, uri_rect.top() + 5.0),
-            pos2(uri_rect.right() - 5.0, uri_rect.bottom() - 5.0),
-        );
-        let label = if copied < 1.6 { "Copied!" } else { "Copy" };
-        let response = widgets::custom_button(
-            ui,
-            button_rect,
-            Id::unique("copy-uri"),
-            "Copy Redirect URI",
-            true,
-            |painter, rect, hover, _| {
-                painter.rect_filled(
-                    rect,
-                    theme::RADIUS_SMALL,
-                    Color32::from_white_alpha((12.0 + 14.0 * hover) as u8),
-                );
-                let galley = single_line(
-                    painter,
-                    label,
-                    theme::regular(theme::FONT_SMALL),
-                    theme::TEXT,
-                    rect.width(),
-                );
-                painter.galley(rect.center() - galley.size() / 2.0, galley, theme::TEXT);
-            },
-        );
-        if response.clicked() {
-            ui.ctx().copy_text(redirect_uri.to_owned());
-            anim::since_trigger(ui.ctx(), Id::unique("uri-copied"), true);
-        }
-        if copied < 1.6 {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(200));
-        }
+        redirect_uri_box(ui, redirect_uri, width);
         ui.add_space(26.0);
     }
 
     fn connect_button(&mut self, ui: &mut Ui, time: f64, demo: bool, actions: &mut Vec<Command>) {
         let (rect, _) = ui.allocate_exact_size(vec2(270.0, 50.0), egui::Sense::hover());
-        if self.connecting {
+        if self.waiting_for_backend {
             icons::loading_dots(ui.painter(), rect.center(), 12.0, time, theme::TEXT_DIM);
             anim::request_frame(ui.ctx());
             return;
@@ -436,7 +313,7 @@ impl LoginView {
             enabled,
         );
         if response.clicked() {
-            self.connecting = true;
+            self.waiting_for_backend = true;
             actions.push(Command::Login {
                 client_id: needs_id.then_some(client_id),
             });
@@ -479,38 +356,17 @@ impl LoginView {
         ui.add_space(18.0);
 
         ui.horizontal(|ui| {
-            // Center the three actions.
-            ui.add_space((width - 330.0).max(0.0) / 2.0);
-            if text_button(
-                ui,
-                Id::unique("reopen"),
-                "Open again",
-                theme::regular(theme::FONT_BODY),
-            )
-            .clicked()
-            {
+            const ACTIONS_WIDTH: f32 = 330.0;
+            ui.add_space((width - ACTIONS_WIDTH).max(0.0) / 2.0);
+            if body_text_button(ui, "reopen", "Open again") {
                 ui.ctx().open_url(OpenUrl::new_tab(auth_url));
             }
             separator_dot(ui);
-            if text_button(
-                ui,
-                Id::unique("copy-link"),
-                "Copy link",
-                theme::regular(theme::FONT_BODY),
-            )
-            .clicked()
-            {
+            if body_text_button(ui, "copy-link", "Copy link") {
                 ui.ctx().copy_text(auth_url.to_owned());
             }
             separator_dot(ui);
-            if text_button(
-                ui,
-                Id::unique("cancel-login"),
-                "Cancel",
-                theme::regular(theme::FONT_BODY),
-            )
-            .clicked()
-            {
+            if body_text_button(ui, "cancel-login", "Cancel") {
                 actions.push(Command::CancelLogin);
             }
         });
@@ -526,6 +382,163 @@ impl LoginView {
             width,
         );
     }
+}
+
+struct Entrance {
+    elapsed: f32,
+}
+
+impl Entrance {
+    fn new(ctx: &Context) -> Self {
+        let elapsed = anim::since_change(ctx, Id::unique("login-enter"), (), true);
+        anim::keep_animating(ctx, elapsed, 0.6);
+        Self { elapsed }
+    }
+
+    /// The progress (0..1) of a part that comes in after `delay` seconds.
+    fn progress(&self, delay: f32) -> f32 {
+        ease_out_cubic((self.elapsed - delay) / 0.45)
+    }
+}
+
+/// The name of the app and the line under it, from `top`. Returns their bottom edge.
+fn show_titles(ui: &Ui, column: Rect, top: f32, demo: bool, entrance: &Entrance) -> f32 {
+    let painter = ui.painter();
+    let paint_centered = |galley, top: f32, progress: f32| {
+        let top = top + (1.0 - progress) * 8.0;
+        let x = column.center().x;
+        paint_galley(painter, galley, x, top, Align::Center, progress)
+    };
+    let title = single_line(
+        painter,
+        "Melodia",
+        theme::strong(theme::FONT_HERO),
+        theme::TEXT,
+        column.width(),
+    );
+    let title_rect = paint_centered(title, top, entrance.progress(0.06));
+    a11y_label(ui, title_rect, Id::unique("login-title"), "Melodia");
+
+    let subtitle = single_line(
+        painter,
+        if demo {
+            "Demo mode: sample data, no Spotify account needed."
+        } else {
+            "Your Spotify music, without distractions."
+        },
+        theme::regular(theme::FONT_BODY),
+        theme::TEXT_DIM,
+        column.width(),
+    );
+    paint_centered(subtitle, title_rect.bottom() + 6.0, entrance.progress(0.1)).bottom()
+}
+
+/// The demo has no Spotify content, so it has no Spotify logo.
+fn show_demo_footer(ui: &Ui, top_center: Pos2, width: f32, alpha: f32) {
+    let galley = single_line(
+        ui.painter(),
+        "The demo's songs, albums and artists are made up.",
+        theme::regular(theme::FONT_SMALL),
+        theme::TEXT_FAINT,
+        width,
+    );
+    let Pos2 { x, y } = top_center;
+    paint_galley(ui.painter(), galley, x, y, Align::Center, alpha);
+}
+
+/// Where to get the Client ID, and which Redirect URI to register.
+fn client_id_help(ui: &mut Ui, width: f32) {
+    ui.horizontal_wrapped(|ui| {
+        ui.set_max_width(width);
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let help = egui::RichText::new("Create an app at")
+            .color(theme::TEXT_FAINT)
+            .font(theme::regular(theme::FONT_BODY));
+        ui.label(help);
+        ui.hyperlink_to(
+            egui::RichText::new("developer.spotify.com").font(theme::regular(theme::FONT_BODY)),
+            SPOTIFY_DASHBOARD_URL,
+        );
+        ui.label(
+            egui::RichText::new("(Web API) and add this Redirect URI:")
+                .color(theme::TEXT_FAINT)
+                .font(theme::regular(theme::FONT_BODY)),
+        );
+    });
+}
+
+fn redirect_uri_box(ui: &mut Ui, redirect_uri: &str, width: f32) {
+    let (uri_rect, _) = ui.allocate_exact_size(vec2(width, 38.0), egui::Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(uri_rect, theme::RADIUS_MEDIUM, Color32::from_white_alpha(8));
+    let galley = single_line(
+        painter,
+        redirect_uri,
+        egui::FontId::monospace(theme::FONT_BODY),
+        theme::TEXT,
+        width - 110.0,
+    );
+    painter.galley(
+        pos2(
+            uri_rect.left() + 12.0,
+            uri_rect.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        theme::TEXT,
+    );
+    a11y_label(
+        ui,
+        uri_rect.shrink2(vec2(60.0, 0.0)),
+        Id::unique("redirect-uri"),
+        redirect_uri,
+    );
+    copy_uri_button(ui, uri_rect, redirect_uri);
+}
+
+/// The button at the right end of `area`. After a click, it says «Copied!» for some time.
+fn copy_uri_button(ui: &mut Ui, area: Rect, redirect_uri: &str) {
+    let copied_id = Id::unique("uri-copied");
+    let shows_feedback = anim::since_trigger(ui.ctx(), copied_id, false) < 1.6;
+    let button_rect = Rect::from_min_max(
+        pos2(area.right() - 92.0, area.top() + 5.0),
+        pos2(area.right() - 5.0, area.bottom() - 5.0),
+    );
+    let label = if shows_feedback { "Copied!" } else { "Copy" };
+    let response = widgets::custom_button(
+        ui,
+        button_rect,
+        Id::unique("copy-uri"),
+        "Copy Redirect URI",
+        true,
+        |painter, rect, hover, _| {
+            painter.rect_filled(
+                rect,
+                theme::RADIUS_SMALL,
+                Color32::from_white_alpha((12.0 + 14.0 * hover) as u8),
+            );
+            let galley = single_line(
+                painter,
+                label,
+                theme::regular(theme::FONT_SMALL),
+                theme::TEXT,
+                rect.width(),
+            );
+            painter.galley(rect.center() - galley.size() / 2.0, galley, theme::TEXT);
+        },
+    );
+    if response.clicked() {
+        ui.ctx().copy_text(redirect_uri.to_owned());
+        anim::since_trigger(ui.ctx(), copied_id, true);
+    }
+    if shows_feedback {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(200));
+    }
+}
+
+fn body_text_button(ui: &mut Ui, id: &str, label: &str) -> bool {
+    let font = theme::regular(theme::FONT_BODY);
+    text_button(ui, Id::unique(id), label, font).clicked()
 }
 
 fn separator_dot(ui: &mut Ui) {

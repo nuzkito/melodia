@@ -95,7 +95,6 @@ pub enum Command {
         name: String,
         at: QueueAt,
     },
-    /// Loads the user's playlists again.
     RefreshPlaylists,
     /// Creates an empty playlist with the name `name` in the user's library, in the folder
     /// `folder` of the sidebar (`None`: the first level).
@@ -290,13 +289,11 @@ pub enum Event {
         tracks: Vec<Track>,
         found: Vec<String>,
     },
-    /// The album that [`Command::LoadAlbum`] requested.
     Album(Album),
     AlbumFailed {
         id: String,
         message: String,
     },
-    /// The artist that [`Command::LoadArtist`] requested.
     Artist(Artist),
     ArtistFailed {
         id: String,
